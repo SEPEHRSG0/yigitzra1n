@@ -916,9 +916,9 @@ def main() -> None:
                 [
                     {
                         "id": "a10_thermal_fix",
-                        "version": "1.0.0",
-                        "title": "A10 Native Thermal Control Fix (D101/D111)",
-                        "summary": "Replaces incompatible A13 SE 2 thermal plist with native A10 D101AP/D111AP cpuComponentControl & socComponentControl profiles so thermalmonitord prevents overheating.",
+                        "version": "1.1.0",
+                        "title": "A10 Native Thermal Control & Throttling Fix (D101/D111)",
+                        "summary": "Fixes thermalmonitord class allocation (tm1999 instead of abstract CommonProduct so CPU, GPU, and backlight thermal mitigation actually run) alongside native A10 D101AP/D111AP thermal profiles.",
                         "requires_respring": False,
                         "requires_reboot": False,
                         "files": [
@@ -931,7 +931,7 @@ def main() -> None:
                             for mk in ("D111AP", "D101AP")
                             if f"{mk}-Info.plist" in a10_bins
                         ],
-                        "actions": ["restart_thermalmonitord"],
+                        "actions": ["patch_a10_thermalmonitord", "restart_thermalmonitord"],
                     }
                 ]
                 if any(f"{mk}-Info.plist" in a10_bins for mk in ("D111AP", "D101AP"))
@@ -939,9 +939,9 @@ def main() -> None:
             ),
             {
                 "id": "a10_sileo_fix",
-                "version": "1.0.0",
-                "title": "Sileo Permissions, Root Helper & Repos Fix",
-                "summary": "Updates Sileo giveMeRoot (setuid/setgid + PATH), rebuilds /var/jb/etc/pwd.db for Procursus tools, fixes sileolists ownership and adds Chariz & TigiSoftware repos.",
+                "version": "1.0.1",
+                "title": "Sileo Permissions, Root Helper, ldid & Repos Fix",
+                "summary": "Updates Sileo giveMeRoot (setuid/setgid + PATH), links /usr/bin/ldid for TrollStore Lite (fixes error 175), rebuilds /var/jb/etc/pwd.db, fixes sileolists ownership and adds Chariz & TigiSoftware repos.",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [

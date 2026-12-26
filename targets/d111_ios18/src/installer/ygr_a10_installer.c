@@ -16,6 +16,7 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -1117,9 +1118,14 @@ static void handle_client(int cfd) {
             send_reply(cfd, mrc, mrc == 0 ? "ok" : strerror(-mrc));
         } else if (h.op == OP_REBOOT) {
             send_reply(cfd, 0, "rebooting");
+            close(cfd);
             sync();
             sleep(1);
+            typedef int (*reboot3_fn)(uint64_t howto);
+            reboot3_fn r3 = (reboot3_fn)dlsym(RTLD_DEFAULT, "reboot3");
+            if (r3) r3(0);
             reboot(0);
+            syscall(SYS_reboot, 0);
             char *rb[] = { "/sbin/reboot", NULL };
             execv("/sbin/reboot", rb);
             _exit(1);

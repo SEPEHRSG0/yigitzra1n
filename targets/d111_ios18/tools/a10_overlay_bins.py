@@ -64,8 +64,8 @@ def patch_thermalmonitord(path: str, td: str) -> None:
     def _apply(buf: bytearray) -> None:
         if b"tm1999e121298b648399d013196e64b976" not in buf:
             raise RuntimeError("thermalmonitord J171 guard mismatch")
-        adrp_off = pf.patch_u32_by_seq(buf, (0x14000006, 0xD0000368, 0x91024108), 1, 0xF0000448, "thermal case adrp")
-        struct.pack_into("<I", buf, adrp_off + 4, 0x91032108)
+        adrp_off = pf.patch_u32_by_seq(buf, (0x14000006, 0xD0000368, 0x91024108), 1, 0xD0000368, "thermal case adrp")
+        struct.pack_into("<I", buf, adrp_off + 4, 0x9101A108)
         pf.patch_u32_by_seq(buf, (0x6B09011F, 0x54003821, 0xD0000368), 1, 0x540036E1, "thermal D101/D111 leaf")
     _mutate_macho(path, "com.apple.thermalmonitord", td, "thermal", _apply, set_exec=True)
     print("  [+] Patched thermalmonitord")

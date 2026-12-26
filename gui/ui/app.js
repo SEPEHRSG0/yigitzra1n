@@ -690,6 +690,15 @@
     document.querySelectorAll("[data-run]").forEach((b) => {
       b.disabled = Boolean(runningCmd);
     });
+    if (runningCmd) {
+      const pill = document.getElementById("dev-status");
+      const fDev = document.getElementById("fact-device");
+      const dfuLive = document.getElementById("dfu-live-mode");
+      const busyText = `Running · ${runningCmd}`;
+      if (pill) { pill.dataset.state = "busy"; pill.textContent = busyText; }
+      if (fDev) { fDev.textContent = busyText; fDev.className = "warn"; }
+      if (dfuLive) dfuLive.textContent = busyText;
+    }
   };
 
   const startRun = async (command, args = []) => {

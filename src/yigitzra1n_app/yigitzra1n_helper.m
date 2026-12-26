@@ -475,7 +475,11 @@ static NSString *derive_device_client_id(NSDictionary *mg) {
         for (NSUInteger i = 0; i < [(NSData *)prodHash length]; i++) [seed appendFormat:@"%02x", b[i]];
     }
     if (seed.length == 0 && [cacheUuid isKindOfClass:[NSString class]]) [seed appendString:cacheUuid];
-    if (seed.length == 0) [seed appendString:@"yigitzra1n-iphone6s-fallback"];
+    if (seed.length == 0) {
+        uint8_t rnd[16];
+        arc4random_buf(rnd, sizeof(rnd));
+        for (size_t i = 0; i < sizeof(rnd); i++) [seed appendFormat:@"%02x", rnd[i]];
+    }
 
     NSData *pwData = [seed dataUsingEncoding:NSUTF8StringEncoding];
     const char *salt = "yigitzra1n:one-way-anon-client:v1";
@@ -3579,6 +3583,82 @@ static BOOL patch_a10_virtualaudio_bt_binary(NSString **errOut) {
     return YES;
 }
 
+static BOOL patch_a10_thermalmonitord_binary(NSString **errOut) {
+    NSString *tmPath = @"/usr/libexec/thermalmonitord";
+    NSString *tmBak = @"/usr/local/share/backups/thermalmonitord.a10.orig";
+    struct stat st;
+    if (stat(tmPath.UTF8String, &st) != 0) {
+        if (errOut) *errOut = @"thermalmonitord binary not found";
+        return NO;
+    }
+    NSMutableData *data = [NSMutableData dataWithContentsOfFile:tmPath];
+    if (!data || data.length < 0x10000) {
+        if (errOut) *errOut = @"Failed reading thermalmonitord binary";
+        return NO;
+    }
+    uint8_t *bytes = (uint8_t *)data.mutableBytes;
+    struct mach_header_64 *mh = (struct mach_header_64 *)bytes;
+    if (mh->magic != MH_MAGIC_64) {
+        if (errOut) *errOut = @"Unsupported thermalmonitord Mach-O format";
+        return NO;
+    }
+    static const char guardStr[] = "tm1999e121298b648399d013196e64b976";
+    if (!memmem(bytes, data.length, guardStr, sizeof(guardStr) - 1)) {
+        if (errOut) *errOut = @"thermalmonitord J171 guard mismatch";
+        return NO;
+    }
+
+    static const uint32_t bugCaseSig[3]  = { 0x14000006U, 0xF0000448U, 0x91032108U };
+    static const uint32_t origCaseSig[3] = { 0x14000006U, 0xD0000368U, 0x91024108U };
+    static const uint32_t doneCaseSig[3] = { 0x14000006U, 0xD0000368U, 0x9101A108U };
+    static const uint32_t origLeafSig[3] = { 0x6B09011FU, 0x54003821U, 0xD0000368U };
+    static const uint32_t doneLeafSig[3] = { 0x6B09011FU, 0x540036E1U, 0xD0000368U };
+
+    uint8_t *caseBug  = (uint8_t *)memmem(bytes, data.length, bugCaseSig,  sizeof(bugCaseSig));
+    uint8_t *caseOrig = (uint8_t *)memmem(bytes, data.length, origCaseSig, sizeof(origCaseSig));
+    uint8_t *caseDone = (uint8_t *)memmem(bytes, data.length, doneCaseSig, sizeof(doneCaseSig));
+    uint8_t *leafOrig = (uint8_t *)memmem(bytes, data.length, origLeafSig, sizeof(origLeafSig));
+    uint8_t *leafDone = (uint8_t *)memmem(bytes, data.length, doneLeafSig, sizeof(doneLeafSig));
+
+    if (!caseBug && !caseOrig && !caseDone) {
+        if (errOut) *errOut = @"Could not locate thermalmonitord product case pattern";
+        return NO;
+    }
+    if (!leafOrig && !leafDone) {
+        if (errOut) *errOut = @"Could not locate thermalmonitord D101/D111 leaf pattern";
+        return NO;
+    }
+
+    BOOL changed = NO;
+    if (caseBug || caseOrig || leafOrig) {
+        NSFileManager *fm = [NSFileManager defaultManager];
+        if (![fm fileExistsAtPath:tmBak]) {
+            [fm createDirectoryAtPath:@"/usr/local/share/backups" withIntermediateDirectories:YES attributes:nil error:nil];
+            [fm copyItemAtPath:tmPath toPath:tmBak error:nil];
+        }
+        uint8_t *caseHit = caseBug ? caseBug : caseOrig;
+        if (caseHit) {
+            uint32_t insAdrp = 0xD0000368U;
+            uint32_t insAdd  = 0x9101A108U;
+            memcpy(caseHit + 4, &insAdrp, 4);
+            memcpy(caseHit + 8, &insAdd, 4);
+            changed = YES;
+        }
+        if (leafOrig) {
+            uint32_t insBr = 0x540036E1U;
+            memcpy(leafOrig + 4, &insBr, 4);
+            changed = YES;
+        }
+        if (changed) {
+            if (!resign_macho_bundle_adhoc_and_replace(data, tmPath, @"com.apple.thermalmonitord", errOut)) {
+                return NO;
+            }
+        }
+    }
+    run_killall_names(@[@"thermalmonitord"]);
+    return YES;
+}
+
 static BOOL patch_virtualaudio_vspd_binary(NSString **errOut) {
     NSString *vaPath = @"/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio";
     NSString *vaBak = @"/usr/local/share/backups/VirtualAudio.orig";
@@ -4227,6 +4307,17 @@ static BOOL install_sudo_bridge(NSString **errOut) {
     return YES;
 }
 
+static void ensure_usr_bin_ldid_symlink(void) {
+    if (access("/usr/bin/ldid", X_OK) == 0) return;
+    const char *src = NULL;
+    if (access("/var/jb/usr/bin/ldid", X_OK) == 0) src = "/var/jb/usr/bin/ldid";
+    else if (access("/cores/binpack/usr/bin/ldid", X_OK) == 0) src = "/cores/binpack/usr/bin/ldid";
+    if (!src) return;
+    ensure_rootfs_rw();
+    unlink("/usr/bin/ldid");
+    symlink(src, "/usr/bin/ldid");
+}
+
 static BOOL install_newterm_login_fix(NSString **errOut) {
     NSArray<NSString *> *rootDirs = @[
         @"/", @"/Applications", @"/Library", @"/Library/LaunchDaemons",
@@ -4268,6 +4359,7 @@ static BOOL install_newterm_login_fix(NSString **errOut) {
         }
     }
     fix_jb_apps_and_tweaks(NO);
+    ensure_usr_bin_ldid_symlink();
     return YES;
 }
 
@@ -4714,6 +4806,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 }
             } else if ([act isEqualToString:@"fix_jb_apps"]) {
                 fix_jb_apps_and_tweaks(NO);
+                ensure_usr_bin_ldid_symlink();
             } else if ([act isEqualToString:@"fix_newterm_login"]) {
                 NSString *ntErr = nil;
                 if (!install_newterm_login_fix(&ntErr)) {
@@ -4758,11 +4851,20 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 }
             } else if ([act isEqualToString:@"restart_a10_audio_airplay"]) {
                 run_killall_names(@[@"audiomxd", @"airplayd"]);
+            } else if ([act isEqualToString:@"patch_a10_thermalmonitord"]) {
+                NSString *tmErr = nil;
+                if (!patch_a10_thermalmonitord_binary(&tmErr)) {
+                    [fm removeItemAtPath:tmpDir error:nil];
+                    ensure_rootfs_ro();
+                    print_json(@{@"ok": @NO, @"error": tmErr ?: @"Failed patching thermalmonitord"});
+                    return 1;
+                }
             } else if ([act isEqualToString:@"restart_thermalmonitord"]) {
-                run_tool(@"/var/jb/usr/bin/killall", @[@"-TERM", @"thermalmonitord"]);
+                run_killall_names(@[@"thermalmonitord"]);
             } else if ([act isEqualToString:@"restart_locationd"]) {
                 run_killall_names(@[@"locationd"]);
             } else if ([act isEqualToString:@"fix_sileo_perms"]) {
+                ensure_usr_bin_ldid_symlink();
                 for (NSString *sub in @[@"/private/var/jb/var/lib/apt/sileolists/partial", @"/private/var/jb/var/cache/apt/archives/partial", @"/private/var/jb/var/tmp", @"/private/var/jb/var/mobile/Library/Caches", @"/private/var/jb/var/mobile/Library/Preferences"]) {
                     [fm createDirectoryAtPath:sub withIntermediateDirectories:YES attributes:nil error:nil];
                 }

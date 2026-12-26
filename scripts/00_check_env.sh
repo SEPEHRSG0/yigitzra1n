@@ -142,8 +142,16 @@ _refresh_linux_path() {
 
 _collect_linux_missing() {
   LINUX_MISSING=()
+  local cmd_now="${TELEMETRY_CMD:-${CMD:-}}"
+  local need_hfs=1
+  case "$cmd_now" in
+    boot|doctor|activate|panic-check|remove-jb|restore-jb|status|clean) need_hfs=0 ;;
+  esac
   local tool
   for tool in curl tar unzip ar python3 clang cc ld.lld llvm-otool zstd iproxy irecovery sshpass 7z mkfs.hfsplus fsck.hfsplus apfs-tool dmg ldid img4 arm64-apple-darwin-ld; do
+    if (( need_hfs == 0 )) && [[ "$tool" == "mkfs.hfsplus" || "$tool" == "fsck.hfsplus" ]]; then
+      continue
+    fi
     if [[ "$tool" == "7z" ]]; then
       command -v 7z >/dev/null 2>&1 || command -v 7zz >/dev/null 2>&1 || LINUX_MISSING+=("7z/7zz")
       continue
@@ -186,8 +194,8 @@ _print_linux_manual_install_hint() {
     echo "          sudo apt install -y 7zip || sudo apt install -y p7zip-full" >&2
   elif command -v pacman >/dev/null 2>&1; then
     echo "        Install Arch Linux packages:" >&2
-    echo "          sudo pacman -S --needed curl tar unzip binutils python clang lld llvm zstd libimobiledevice usbmuxd libirecovery sshpass 7zip libusb openssl zlib util-linux-libs json-c libplist" >&2
-    echo "          # For fsck.hfsplus (AUR): yay -S hfsprogs   (or: paru -S hfsprogs)" >&2
+    echo "          sudo pacman -S --needed curl tar unzip binutils python clang lld llvm zstd libimobiledevice usbmuxd sshpass 7zip libusb openssl zlib util-linux-libs json-c libplist" >&2
+    echo "          # AUR packages (irecovery + hfsprogs): yay -S libirecovery hfsprogs   (or: paru -S libirecovery hfsprogs)" >&2
   elif command -v dnf >/dev/null 2>&1; then
     echo "        Install Fedora/RHEL packages:" >&2
     echo "          sudo dnf install -y curl tar unzip binutils python3 clang lld llvm zstd libimobiledevice-utils usbmuxd libirecovery-utils sshpass 7zip libusb1-devel openssl-devel zlib-devel libuuid json-c libplist hfsplus-tools" >&2
@@ -430,7 +438,8 @@ fi
   elif [[ "$pm" == "dnf" ]]; then
     install_script='
 set -e
-pkgs="curl tar unzip binutils python3 clang lld llvm zstd libimobiledevice-utils usbmuxd libirecovery-utils sshpass libusb1-devel openssl-devel zlib-devel libuuid json-c libplist"
+pkgs="curl tar unzip binutils python3 clang lld llvm zstd libimobiledevice-utils usbmuxd libirecovery-utils sshpass libusb1-devel openssl-devel openssl-libs zlib-devel libuuid json-c libplist"
+if dnf info openssl3-libs >/dev/null 2>&1; then pkgs="$pkgs openssl3-libs"; fi
 if dnf info 7zip >/dev/null 2>&1; then pkgs="$pkgs 7zip"
 else pkgs="$pkgs p7zip p7zip-plugins"; fi
 dnf install -y $pkgs
@@ -444,7 +453,10 @@ fi
 set -e
 zip_pkg="7zip"
 pacman -Si 7zip >/dev/null 2>&1 || zip_pkg="p7zip"
-pacman -S --needed --noconfirm curl tar unzip binutils python clang lld llvm zstd libimobiledevice usbmuxd libirecovery sshpass "$zip_pkg" libusb openssl zlib util-linux-libs json-c libplist
+extra_pkgs=""
+pacman -Si libirecovery >/dev/null 2>&1 && extra_pkgs="$extra_pkgs libirecovery"
+pacman -Si openssl-3 >/dev/null 2>&1 && extra_pkgs="$extra_pkgs openssl-3"
+pacman -S --needed --noconfirm curl tar unzip binutils python clang lld llvm zstd libimobiledevice usbmuxd $extra_pkgs sshpass "$zip_pkg" libusb openssl zlib util-linux-libs json-c libplist
 if command -v systemctl >/dev/null 2>&1; then
   systemctl start usbmuxd >/dev/null 2>&1 || true
 fi
@@ -462,13 +474,20 @@ $(_linux_udev_install_snippet)"
     sh -c "$install_script" || rc=$?
   fi
 
-  if [[ "$pm" == "pacman" ]] && (( rc == 0 )) && { ! command -v fsck.hfsplus >/dev/null 2>&1 || ! command -v mkfs.hfsplus >/dev/null 2>&1; } && [[ "$(id -u)" -ne 0 ]]; then
-    if command -v yay >/dev/null 2>&1; then
-      echo "[*] Installing hfsprogs (mkfs.hfsplus/fsck.hfsplus) from AUR via yay..."
-      yay -S --needed --noconfirm hfsprogs || true
-    elif command -v paru >/dev/null 2>&1; then
-      echo "[*] Installing hfsprogs (mkfs.hfsplus/fsck.hfsplus) from AUR via paru..."
-      paru -S --needed --noconfirm hfsprogs || true
+  if [[ "$pm" == "pacman" ]] && (( rc == 0 )) && [[ "$(id -u)" -ne 0 ]]; then
+    local aur_pkgs=()
+    command -v irecovery >/dev/null 2>&1 || aur_pkgs+=(libirecovery)
+    if ! command -v fsck.hfsplus >/dev/null 2>&1 || ! command -v mkfs.hfsplus >/dev/null 2>&1; then
+      aur_pkgs+=(hfsprogs)
+    fi
+    if (( ${#aur_pkgs[@]} > 0 )); then
+      if command -v yay >/dev/null 2>&1; then
+        echo "[*] Installing ${aur_pkgs[*]} from AUR via yay..."
+        yay -S --needed --noconfirm "${aur_pkgs[@]}" || true
+      elif command -v paru >/dev/null 2>&1; then
+        echo "[*] Installing ${aur_pkgs[*]} from AUR via paru..."
+        paru -S --needed --noconfirm "${aur_pkgs[@]}" || true
+      fi
     fi
   fi
 

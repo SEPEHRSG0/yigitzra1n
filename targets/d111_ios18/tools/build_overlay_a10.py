@@ -799,12 +799,12 @@ def main():
                     "a10_tips_fix": {"version": "1.0.0"},
                     "a10_sensors_fix": {"version": "1.1.0"},
                     "a10_audio_fix": {"version": "1.1.0"},
-                    "a10_thermal_fix": {"version": "1.0.0"},
+                    "a10_thermal_fix": {"version": "1.1.0"},
                     "a10_carplay_fix": {"version": "1.0.0"},
                     "a10_ellekit_fix": {"version": "1.0.0"},
                     "a10_newterm_fix": {"version": "1.0.0"},
                     "a10_sudo_bridge": {"version": "1.0.0"},
-                    "a10_sileo_fix": {"version": "1.0.0"},
+                    "a10_sileo_fix": {"version": "1.0.1"},
                     "a10_jetsam_fix": {"version": "1.0.0"},
                     "a10_sb_tweak": {"version": ygr_ver},
                     "a10_gmr_launcher": {"version": "1.1.3"},
@@ -818,6 +818,11 @@ def main():
             os.makedirs(os.path.dirname(bin_sh), exist_ok=True)
             if os.path.lexists(bin_sh): os.remove(bin_sh)
             os.symlink("/cores/binpack/bin/sh", bin_sh)
+
+            usr_ldid = os.path.join(stage, "usr", "bin", "ldid")
+            os.makedirs(os.path.dirname(usr_ldid), exist_ok=True)
+            if os.path.lexists(usr_ldid): os.remove(usr_ldid)
+            os.symlink("/cores/binpack/usr/bin/ldid", usr_ldid)
 
             rcd = os.path.join(stage, "private", "etc", "rc.d")
             os.makedirs(rcd, exist_ok=True)

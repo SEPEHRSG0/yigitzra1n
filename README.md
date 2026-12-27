@@ -1,8 +1,8 @@
-# yigitzra1n v5.4.8
+# yigitzra1n v5.4.9
 
 **iOS 16.7.16 for iPhone 6s and iOS 18.7.12 for iPhone 7 Plus & iPhone 7 — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
-> [English](#whats-new-in-v548) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v549) · [Türkçe](#türkçe)
 
 <img src="docs/devices.jpg" alt="iPhone 6s running iOS 16.7.16 and iPhone 7 Plus running iOS 18.7.12 with yigitzra1n" width="480" />
 
@@ -13,7 +13,11 @@ I built yigitzra1n to install and tethered-boot newer iOS releases on devices Ap
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
-## What's new in v5.4.8
+## What's new in v5.4.9
+
+- **Fixed in-app status bar right-shift on iPhone 7 / 7 Plus (iOS 18.7.12) with Compact Dynamic Island:** When entering any app, SpringBoard's `SBMainSwitcherWindow` passed an asymmetric `avoidanceFrame` with an extra `26 pt` trailing reservation (`162.15 pt, w=119.6 pt` in `414 pt` space), pushing the signal/Wi-Fi/battery icons `+15 pt` toward the right edge while leaving the Home Screen centered. `libyigitzra1n_sb.dylib` now normalizes this asymmetric switcher `avoidanceFrame` cleanly inside SpringBoard (`avoidanceFrame` & `setAvoidanceFrame:`), preserving expanded Live Activities and injecting zero code into third-party apps.
+
+### Earlier in v5.4.8
 
 - **Unique per-device `client_id` on A10 (iPhone 7 / 7 Plus):** Fixed a privacy collision where A10 devices could share a model-derived `client_id` in Messages. `yigitzra1n-helper` now replaces quarantined shared IDs with a unique cryptographic random ID, and new A10 overlays stage the host's unique ID.
 - **iPhone X Gestures (iPhone 6s iOS 16 & iPhone 7 / 7 Plus iOS 18):** Added an `iPhone X Gestures` toggle in `yigitzra1n.app` for native swipe-up navigation, App Switcher, bottom Home Bar, and top-right Control Center while keeping physical Home button & Touch ID working and preserving stock Home Screen proportions.
@@ -210,7 +214,11 @@ Apple'ın iOS 15'ten sonra desteğini kestiği cihazlara güncel iOS sürümleri
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
-## v5.4.8 ile neler yeni?
+## v5.4.9 ile neler yeni?
+
+- **iPhone 7 / 7 Plus (iOS 18.7.12) uygulama içi sağ status bar kayması düzeltildi:** Kompakt Dynamic Island açıkken herhangi bir uygulamaya girildiğinde SpringBoard'un `SBMainSwitcherWindow` penceresi asimetrik olarak sağa fazladan `26 pt` genişletilmiş `avoidanceFrame` (`162.15 pt, w=119.6 pt`) gönderdiği için sinyal/Wi-Fi/pil simgeleri `+15 pt` sağ kenara itiliyordu. `libyigitzra1n_sb.dylib` artık bu asimetrik switcher `avoidanceFrame` değerini yalnızca SpringBoard içinde normalize ediyor; genişleyen canlı etkinlikler korunuyor ve üçüncü parti uygulamalara hiçbir dylib enjekte edilmiyor.
+
+### v5.4.8 ile gelenler
 
 - **A10 cihaz başına benzersiz `client_id` düzeltmesi (iPhone 7 / 7 Plus):** Mesajlar bölümünde A10 cihazların aynı model kaynaklı `client_id` paylaşmasına yol açan çakışma giderildi. `yigitzra1n-helper` karantinadaki ortak ID'leri otomatik olarak rastgele benzersiz bir kimlikle değiştiriyor ve yeni A10 overlay kurulumları host ID'sini imaja yazıyor.
 - **`iPhone X Gestures` (iPhone 6s iOS 16 ve iPhone 7 / 7 Plus iOS 18):** `yigitzra1n.app` içine yukarı kaydırma, uygulama değiştirici, alt Home Bar ve sağ üstten Denetim Merkezi açan `iPhone X Gestures` anahtarı eklendi; fiziksel Home tuşu, Touch ID ve stok ana ekran ikon oranları korunur.

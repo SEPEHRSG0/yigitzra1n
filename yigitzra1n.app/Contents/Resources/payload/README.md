@@ -1,10 +1,10 @@
-# yigitzra1n v5.4.7
-
-![iPhone 6s running iOS 16.7.16 and iPhone 7 Plus running iOS 18.7.12 with yigitzra1n](docs/devices.jpg)
+# yigitzra1n v5.4.9
 
 **iOS 16.7.16 for iPhone 6s and iOS 18.7.12 for iPhone 7 Plus & iPhone 7 — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
-> [English](#whats-new-in-v547) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v549) · [Türkçe](#türkçe)
+
+<img src="docs/devices.jpg" alt="iPhone 6s running iOS 16.7.16 and iPhone 7 Plus running iOS 18.7.12 with yigitzra1n" width="480" />
 
 I built yigitzra1n to install and tethered-boot newer iOS releases on devices Apple dropped after iOS 15:
 - **iPhone 6s (`N71` Samsung & `N71m` TSMC · A9):** iOS **16.7.16** (`20H392`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
@@ -13,7 +13,19 @@ I built yigitzra1n to install and tethered-boot newer iOS releases on devices Ap
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
-## What's new in v5.4.7
+## What's new in v5.4.9
+
+- **Fixed in-app status bar right-shift on iPhone 7 / 7 Plus (iOS 18.7.12) with Compact Dynamic Island:** When entering any app, SpringBoard's `SBMainSwitcherWindow` passed an asymmetric `avoidanceFrame` with an extra `26 pt` trailing reservation (`162.15 pt, w=119.6 pt` in `414 pt` space), pushing the signal/Wi-Fi/battery icons `+15 pt` toward the right edge while leaving the Home Screen centered. `libyigitzra1n_sb.dylib` now normalizes this asymmetric switcher `avoidanceFrame` cleanly inside SpringBoard (`avoidanceFrame` & `setAvoidanceFrame:`), preserving expanded Live Activities and injecting zero code into third-party apps.
+
+### Earlier in v5.4.8
+
+- **Unique per-device `client_id` on A10 (iPhone 7 / 7 Plus):** Fixed a privacy collision where A10 devices could share a model-derived `client_id` in Messages. `yigitzra1n-helper` now replaces quarantined shared IDs with a unique cryptographic random ID, and new A10 overlays stage the host's unique ID.
+- **iPhone X Gestures (iPhone 6s iOS 16 & iPhone 7 / 7 Plus iOS 18):** Added an `iPhone X Gestures` toggle in `yigitzra1n.app` for native swipe-up navigation, App Switcher, bottom Home Bar, and top-right Control Center while keeping physical Home button & Touch ID working and preserving stock Home Screen proportions.
+- **Dynamic Island, Lock Screen & Control Center fixes (#25):** Fixed iPhone 7 Plus Control Center Dynamic Split alignment and bottom grid overflow (`65/12`, `sideMargin=55`, compact header), refined Compact Dynamic Island proportions & HIG concentric icon padding (`6s: 84×32`, `7 Plus: 78×29`), added Lock Screen padlock package fallback (`lock@2x-812h.ca`) on 6s & 7 Plus, fixed 6s charging percentage clipping, and stabilized 6s status bar icon scaling.
+- **Messaging upgrades (Desktop GUI & iOS app):** Added native macOS/Linux OS notifications, in-app reply banners, and unread badges on Desktop GUI; local notifications, tab badges, and top reply banners in `yigitzra1n.app` (single non-repeating permission prompt); plus one-click `yigitzra1n` diagnostic/console log and photo attachments in both apps.
+- **Incomplete DSC guard:** Added a clear rebuild error in `build_health_support.py` instead of crashing with `struct.error` on truncated iPhone 8 caches.
+
+### Earlier in v5.4.7
 
 - **Fixed A10 `thermalmonitord` overheating / no-throttling bug (`a10_thermal_fix` v1.1.0):** `patch_thermalmonitord` in `a10_overlay_bins.py` previously pointed at `0x10009d0c8` (the `superclass` slot inside `__DATA,__objc_data`) instead of the `__DATA_CONST,__got` class slot (`0x100080068`), causing `thermalmonitord` to instantiate abstract `CommonProduct` (whose `updateAllThermalLoad:` is a no-op) rather than `tm1999e121298b648399d013196e64b976`, so CPU/GPU/backlight thermal mitigation never triggered. Fixed both in the A10 overlay builder and via in-place OTA (`patch_a10_thermalmonitord` in `yigitzra1n-helper`).
 - **Fixed TrollStore Lite error 175 (`/usr/bin/ldid`):** Linked `/usr/bin/ldid` to `/cores/binpack/usr/bin/ldid` (or `/var/jb/usr/bin/ldid` when installed) in both A10 overlay builds and `yigitzra1n-helper` OTA actions (`a10_sileo_fix` v1.0.1, `fix_jb_apps`, `fix_newterm_login`).
@@ -202,7 +214,19 @@ Apple'ın iOS 15'ten sonra desteğini kestiği cihazlara güncel iOS sürümleri
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
-## v5.4.7 ile neler yeni?
+## v5.4.9 ile neler yeni?
+
+- **iPhone 7 / 7 Plus (iOS 18.7.12) uygulama içi sağ status bar kayması düzeltildi:** Kompakt Dynamic Island açıkken herhangi bir uygulamaya girildiğinde SpringBoard'un `SBMainSwitcherWindow` penceresi asimetrik olarak sağa fazladan `26 pt` genişletilmiş `avoidanceFrame` (`162.15 pt, w=119.6 pt`) gönderdiği için sinyal/Wi-Fi/pil simgeleri `+15 pt` sağ kenara itiliyordu. `libyigitzra1n_sb.dylib` artık bu asimetrik switcher `avoidanceFrame` değerini yalnızca SpringBoard içinde normalize ediyor; genişleyen canlı etkinlikler korunuyor ve üçüncü parti uygulamalara hiçbir dylib enjekte edilmiyor.
+
+### v5.4.8 ile gelenler
+
+- **A10 cihaz başına benzersiz `client_id` düzeltmesi (iPhone 7 / 7 Plus):** Mesajlar bölümünde A10 cihazların aynı model kaynaklı `client_id` paylaşmasına yol açan çakışma giderildi. `yigitzra1n-helper` karantinadaki ortak ID'leri otomatik olarak rastgele benzersiz bir kimlikle değiştiriyor ve yeni A10 overlay kurulumları host ID'sini imaja yazıyor.
+- **`iPhone X Gestures` (iPhone 6s iOS 16 ve iPhone 7 / 7 Plus iOS 18):** `yigitzra1n.app` içine yukarı kaydırma, uygulama değiştirici, alt Home Bar ve sağ üstten Denetim Merkezi açan `iPhone X Gestures` anahtarı eklendi; fiziksel Home tuşu, Touch ID ve stok ana ekran ikon oranları korunur.
+- **Dynamic Island, Kilit Ekranı ve Denetim Merkezi düzeltmeleri (#25):** iPhone 7 Plus Denetim Merkezi durum çubuğu hizası ve alt karo taşması giderildi; kompakt ada oranları ve HIG eşmerkezli simge boşlukları (`6s: 84×32`, `7 Plus: 78×29`) yenilendi; 6s ve 7 Plus için eksik kilit ekranı kilit animasyonu (`lock@2x-812h.ca`) eklendi; 6s şarj yüzdesi kırpılması ve sağ durum çubuğu simge ölçeği düzeltildi.
+- **Mesajlaşma yenilikleri (Masaüstü GUI ve iOS uygulaması):** Geliştirici cevapları için masaüstünde macOS/Linux sistem bildirimi + uygulama içi üst şerit + rozet, iOS `yigitzra1n.app` içinde yerel bildirim + sekme rozeti + üst şerit eklendi; her iki uygulamaya da fotoğrafın yanında tek tıkla `yigitzra1n` log dosyası gönderme özelliği eklendi.
+- **Eksik DSC koruması:** `build_health_support.py` içinde yarım kalmış iPhone 8 `dyld_shared_cache` başlığında `struct.error` yerine net yeniden hazırlama uyarısı gösterilir.
+
+### v5.4.7 ile gelenler
 
 - **A10 `thermalmonitord` ısınma ve parlaklık/CPU kısmama hatası düzeltildi (`a10_thermal_fix` v1.1.0):** `a10_overlay_bins.py` içindeki `patch_thermalmonitord` yaması `__DATA_CONST,__got` sınıf girişi (`0x100080068`) yerine `__DATA,__objc_data` içindeki `superclass` slotuna (`0x10009d0c8`) baktığı için `thermalmonitord`, `tm1999e121298b648399d013196e64b976` yerine `updateAllThermalLoad:` metodu boş olan temel `CommonProduct` sınıfını yüklüyordu. Hem A10 overlay üreticisinde hem de cihaz içi OTA (`patch_a10_thermalmonitord`) ile düzeltildi.
 - **TrollStore Lite `error 175` (`/usr/bin/ldid`) düzeltmesi:** A10 overlay'inde ve `yigitzra1n-helper` OTA adımlarında (`a10_sileo_fix` v1.0.1, `fix_jb_apps`, `fix_newterm_login`) `/usr/bin/ldid` bağlantısı `/cores/binpack/usr/bin/ldid` (veya varsa `/var/jb/usr/bin/ldid`) hedefine bağlandı.

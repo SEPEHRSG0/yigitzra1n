@@ -269,6 +269,9 @@ static Class (*g_orig_stuiVpSubclass)(id, SEL, id, id) = NULL;
 static Class (*g_orig_uiVpSubclass)(id, SEL, id, id) = NULL;
 static id (*g_orig_stuiSetupInContainer)(id, SEL, id) = NULL;
 static void (*g_orig_stuiAvoidanceUpdated)(id, SEL, YGRect, id, unsigned long long) = NULL;
+static YGRect (*g_orig_stuiAvoidanceFrame)(id, SEL) = NULL;
+static void (*g_orig_stuiSetAvoidanceFrame)(id, SEL, YGRect, id, unsigned long long) = NULL;
+static void (*g_orig_stuiSetAvoidanceFrame1)(id, SEL, YGRect) = NULL;
 static void (*g_orig_savcViewWillLayout)(id, SEL) = NULL;
 static void (*g_orig_primaryFrameChanged)(id, SEL, id, YGRect) = NULL;
 static void (*g_orig_setCAFlipbook)(id, SEL, BOOL) = NULL;
@@ -922,6 +925,54 @@ static id yg_stuiSetupInContainer(id self, SEL _cmd, id containerView) {
     return res;
 }
 
+static YGRect yg_normalize_stui_avoidance_frame(id bar, YGRect r) {
+    if (!bar || !g_ios18 || !g_tight_di) return r;
+    id win = ((id (*)(id, SEL))objc_msgSend)(bar, sel_registerName("window"));
+    Class switcherCls = objc_getClass("SBMainSwitcherWindow");
+    if (!win || !switcherCls || ![win isKindOfClass:switcherCls]) return r;
+    YGRect b = ((YGRect (*)(id, SEL))objc_msgSend)(bar, sel_registerName("bounds"));
+    double bw = b.size.width;
+    if (bw < 300.0 || bw > 500.0) return r;
+    double baseW = g_d11_ios18 ? 360.0 : bw;
+    YGRect pillBase = yg_target_sensor_rect(baseW);
+    double scale = bw / baseW;
+    double pillX = pillBase.origin.x * scale;
+    double pillW = pillBase.size.width * scale;
+    if (fabs(r.origin.x - pillX) < 1.5 &&
+        r.size.width > pillW + 4.0 &&
+        r.size.width < pillW + 40.0) {
+        static BOOL logged_af = NO;
+        if (!logged_af) {
+            logged_af = YES;
+            char buf[192];
+            snprintf(buf, sizeof(buf), "clamped asymmetric switcher avoidanceFrame (%.1f,w=%.1f) -> w=%.1f (bw=%.0f)",
+                     r.origin.x, r.size.width, pillW, bw);
+            write_log(buf);
+        }
+        r.size.width = pillW;
+    }
+    return r;
+}
+
+static YGRect yg_stuiAvoidanceFrame(id self, SEL _cmd) {
+    YGRect r = g_orig_stuiAvoidanceFrame ? g_orig_stuiAvoidanceFrame(self, _cmd) : YGRectMake(0, 0, 0, 0);
+    return yg_normalize_stui_avoidance_frame(self, r);
+}
+
+static void yg_stuiSetAvoidanceFrame(id self, SEL _cmd, YGRect frame, id animSettings, unsigned long long opts) {
+    frame = yg_normalize_stui_avoidance_frame(self, frame);
+    if (g_orig_stuiSetAvoidanceFrame) {
+        g_orig_stuiSetAvoidanceFrame(self, _cmd, frame, animSettings, opts);
+    }
+}
+
+static void yg_stuiSetAvoidanceFrame1(id self, SEL _cmd, YGRect frame) {
+    frame = yg_normalize_stui_avoidance_frame(self, frame);
+    if (g_orig_stuiSetAvoidanceFrame1) {
+        g_orig_stuiSetAvoidanceFrame1(self, _cmd, frame);
+    }
+}
+
 static void yg_stuiAvoidanceUpdated(id self, SEL _cmd, YGRect frame, id animSettings, unsigned long long opts) {
     yg_prime_stui_dynamic_split_ivars(self, g_screen_w);
     if (frame.size.width < 20.0 || frame.size.height < 20.0) {
@@ -1483,6 +1534,17 @@ static void yigitzra1n_sb_init(void) {
                 if (stBar) {
                     install_local_method(stBar, "_visualProviderClass", "#", 2,
                                          (IMP)yg_stuiVisualProviderClass, (IMP *)&g_orig_stuiVisualProviderClass);
+                    if (wantSplit && g_tight_di) {
+                        BOOL hAf = install_local_method(stBar, "avoidanceFrame", "{CGRect=", 2,
+                                                        (IMP)yg_stuiAvoidanceFrame, (IMP *)&g_orig_stuiAvoidanceFrame);
+                        BOOL hSaf3 = install_local_method(stBar, "setAvoidanceFrame:animationSettings:options:", "v", 5,
+                                                          (IMP)yg_stuiSetAvoidanceFrame, (IMP *)&g_orig_stuiSetAvoidanceFrame);
+                        BOOL hSaf1 = install_local_method(stBar, "setAvoidanceFrame:", "v", 3,
+                                                          (IMP)yg_stuiSetAvoidanceFrame1, (IMP *)&g_orig_stuiSetAvoidanceFrame1);
+                        char abuf[128];
+                        snprintf(abuf, sizeof(abuf), "hooked STUI avoidanceFrame=%d set3=%d set1=%d", hAf ? 1 : 0, hSaf3 ? 1 : 0, hSaf1 ? 1 : 0);
+                        write_log(abuf);
+                    }
                 }
                 SEL vpSel = sel_registerName("visualProviderSubclassForScreen:visualProviderInfo:");
                 Method cm = class_getClassMethod(g_stui_phone, vpSel);

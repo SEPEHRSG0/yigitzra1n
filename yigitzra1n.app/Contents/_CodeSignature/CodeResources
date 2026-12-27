@@ -14,11 +14,11 @@
 		</data>
 		<key>Resources/payload/README.md</key>
 		<data>
-		6adpBGgL2qKWIXAB8XxNQ13OGgE=
+		9NpVGOgNHx9GhWwbadPruFt60Mw=
 		</data>
 		<key>Resources/payload/VERSION</key>
 		<data>
-		vsarVYQBCgTFQRtwP/lWRu8whHs=
+		0/Il1Dh3/21ynnnyu/OC+Q3HQM8=
 		</data>
 		<key>Resources/payload/config/firmware_urls.env</key>
 		<data>
@@ -366,7 +366,7 @@
 		</data>
 		<key>Resources/payload/src/libyigitzra1n_sb.m</key>
 		<data>
-		X97O3S+uYwRkHsESqTb4QVB6qBc=
+		fvNh4WP9ZPlkwGgeL6eQQ3vo46g=
 		</data>
 		<key>Resources/payload/src/local_server.py</key>
 		<data>
@@ -657,14 +657,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			FraAkgXX2Om5JvhM6qy36TUAm5FM4hz8vG/+/Osc6ug=
+			CiWmpuLPKbvje0pARieq7mjVSI4DRqJHuH1UEryrrI8=
 			</data>
 		</dict>
 		<key>Resources/payload/VERSION</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			D0LfkCAErqnkbGvXdcvx3Hne7ofzNGle+f7dDQ6oHSM=
+			J+6+TkyDoZ4uGE4/XOZvYO1yLVA+tJ715KT/LZf+nSU=
 			</data>
 		</dict>
 		<key>Resources/payload/config/firmware_urls.env</key>
@@ -1273,7 +1273,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			jMGcbg2XnKFUSA+9Bs1yYSKkem/pj76DOoPo9I3bunE=
+			6W3qyMbs61RO0Kv5eAc64MCZ8o4ct6XAevf52qv7hYM=
 			</data>
 		</dict>
 		<key>Resources/payload/src/local_server.py</key>

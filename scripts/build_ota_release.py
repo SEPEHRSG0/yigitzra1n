@@ -596,7 +596,7 @@ def main() -> None:
                 "id": "sb_tweak",
                 "version": ver,
                 "title": "SpringBoard Tweak Library",
-                "summary": "Updates /usr/lib/libyigitzra1n_sb.dylib for status bar & Dynamic Island tweaks.",
+                "summary": "Updates /usr/lib/libyigitzra1n_sb.dylib for iPhone X Gestures, Dynamic Island, Lock Screen & Control Center tweaks.",
                 "requires_respring": True,
                 "requires_reboot": False,
                 "files": [
@@ -968,7 +968,7 @@ def main() -> None:
                 "id": "a10_sb_tweak",
                 "version": ver,
                 "title": "SpringBoard Tweak Library",
-                "summary": "Updates /usr/lib/libyigitzra1n_sb.dylib for status bar & Dynamic Island tweaks.",
+                "summary": "Updates /usr/lib/libyigitzra1n_sb.dylib for iPhone X Gestures, Dynamic Island, Lock Screen & Control Center tweaks.",
                 "requires_respring": True,
                 "requires_reboot": False,
                 "files": [

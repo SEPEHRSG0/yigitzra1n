@@ -678,6 +678,22 @@ def main():
             os.chmod(sb_ov_dst, 0o644)
             print("  [+] Staged statusBarOverrides")
 
+            try:
+                scripts_dir = os.path.join(V5_ROOT, "scripts")
+                if scripts_dir not in sys.path:
+                    sys.path.insert(0, scripts_dir)
+                import install_yigitzra1n_app
+                host_cid = install_yigitzra1n_app.derive_mac_client_id()
+                if host_cid and len(host_cid) >= 8:
+                    cid_dst = os.path.join(stage, "usr", "local", "share", "yigitzra1n", "client_id")
+                    os.makedirs(os.path.dirname(cid_dst), exist_ok=True)
+                    with open(cid_dst, "w", encoding="utf-8") as cf:
+                        cf.write(host_cid + "\n")
+                    os.chmod(cid_dst, 0o644)
+                    print(f"  [+] Staged host client_id ({host_cid[:8]}...)")
+            except Exception as exc:
+                print(f"  [!] Skipped host client_id staging: {exc}")
+
             procursus_dir = os.path.join(V5_ROOT, ".cache", "procursus")
             bs_zst = os.path.join(procursus_dir, "bootstrap-iphoneos-arm64.tar.zst")
             if os.path.isfile(bs_zst):

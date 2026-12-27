@@ -1,5 +1,30 @@
 import Foundation
 import SwiftUI
+import UIKit
+import UserNotifications
+
+private final class YGNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+    var onOpenMessages: (() -> Void)?
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound, .badge])
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        DispatchQueue.main.async {
+            self.onOpenMessages?()
+        }
+        completionHandler()
+    }
+}
 
 final class AppState: ObservableObject {
     private static let appliedAssetKey = "yg_applied_app_asset_stamp"
@@ -24,12 +49,21 @@ final class AppState: ObservableObject {
     @Published var showRestartAlert: Bool = false
 
     private static let senderNameKey = "yg_chat_sender_name"
+    private static let lastNotifiedDevKey = "yg_last_notified_dev_msg"
+    private static let notifPromptedKey = "yg_notif_prompted_v1"
+    private let notifDelegate = YGNotificationDelegate()
+    private var notifPermissionRequested = false
 
     @Published var chatItems: [ChatItem] = []
     @Published var senderName: String = UserDefaults.standard.string(forKey: "yg_chat_sender_name") ?? ""
     @Published var isLoadingMessages: Bool = false
     @Published var isSendingMessage: Bool = false
+    @Published var isSendingAttachment: Bool = false
     @Published var messagesError: String?
+    @Published var unreadMessagesCount: Int = 0
+    @Published var latestUnreadReply: ChatItem? = nil
+    @Published var isOnMessagesTab: Bool = false
+    @Published var shouldOpenMessagesTab: Bool = false
 
     @Published var crashLogs: [CrashLogEntry] = []
     @Published var isLoadingCrashLogs: Bool = false
@@ -362,19 +396,104 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(clean, forKey: Self.senderNameKey)
     }
 
+    func requestNotificationPermission() {
+        let center = UNUserNotificationCenter.current()
+        notifDelegate.onOpenMessages = { [weak self] in
+            self?.latestUnreadReply = nil
+            self?.shouldOpenMessagesTab = true
+        }
+        center.delegate = notifDelegate
+        guard !notifPermissionRequested else { return }
+        notifPermissionRequested = true
+        if UserDefaults.standard.bool(forKey: Self.notifPromptedKey) {
+            return
+        }
+        center.getNotificationSettings { settings in
+            if settings.authorizationStatus == .notDetermined {
+                UserDefaults.standard.set(true, forKey: Self.notifPromptedKey)
+                center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+            } else {
+                UserDefaults.standard.set(true, forKey: Self.notifPromptedKey)
+            }
+        }
+    }
+
+    private func setAppBadge(_ count: Int) {
+        let safe = max(0, count)
+        if #available(iOS 16.0, *) {
+            UNUserNotificationCenter.current().setBadgeCount(safe) { _ in }
+        }
+        UIApplication.shared.applicationIconBadgeNumber = safe
+    }
+
+    private func handleDevReplyNotifications(items: [ChatItem], unreadCount: Int, peekOnly: Bool) {
+        if peekOnly {
+            self.unreadMessagesCount = unreadCount
+            self.setAppBadge(unreadCount)
+        } else {
+            self.unreadMessagesCount = 0
+            self.latestUnreadReply = nil
+            self.setAppBadge(0)
+        }
+        let devItems = items.filter { $0.isDev && $0.msgId > 0 && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard let latest = devItems.last else { return }
+        let key = "\(latest.uid):\(latest.ts)"
+        let stored = UserDefaults.standard.string(forKey: Self.lastNotifiedDevKey) ?? ""
+        if stored.isEmpty && unreadCount == 0 {
+            UserDefaults.standard.set(key, forKey: Self.lastNotifiedDevKey)
+            return
+        }
+        guard key != stored else { return }
+        if unreadCount > 0 || !self.isOnMessagesTab {
+            UserDefaults.standard.set(key, forKey: Self.lastNotifiedDevKey)
+            let preview = latest.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !self.isOnMessagesTab {
+                self.latestUnreadReply = latest
+            }
+            let content = UNMutableNotificationContent()
+            content.title = "yigitzra1n"
+            content.subtitle = "New message from Yigit"
+            content.body = String(preview.prefix(180))
+            content.sound = .default
+            content.badge = NSNumber(value: max(1, unreadCount))
+            let req = UNNotificationRequest(
+                identifier: "yg-reply-\(latest.uid)-\(latest.ts)",
+                content: content,
+                trigger: UNTimeIntervalNotificationTrigger(timeInterval: 0.2, repeats: false)
+            )
+            UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+        } else {
+            UserDefaults.standard.set(key, forKey: Self.lastNotifiedDevKey)
+        }
+    }
+
+    func checkUnreadMessages() {
+        guard let cid = status?.deviceClientId, !cid.isEmpty else { return }
+        NetworkService.shared.fetchMessages(clientId: cid, peek: true) { result in
+            DispatchQueue.main.async {
+                if case .success(let (list, remoteName, unread)) = result {
+                    if self.senderName.isEmpty && !remoteName.isEmpty {
+                        self.updateSenderName(remoteName)
+                    }
+                    self.handleDevReplyNotifications(items: list, unreadCount: unread, peekOnly: true)
+                }
+            }
+        }
+    }
+
     func loadMessages(silent: Bool = false) {
         guard let cid = status?.deviceClientId, !cid.isEmpty else { return }
         if !silent {
             isLoadingMessages = true
             messagesError = nil
         }
-        NetworkService.shared.fetchMessages(clientId: cid) { result in
+        NetworkService.shared.fetchMessages(clientId: cid, peek: false) { result in
             DispatchQueue.main.async {
                 if !silent {
                     self.isLoadingMessages = false
                 }
                 switch result {
-                case .success(let (list, remoteName)):
+                case .success(let (list, remoteName, unread)):
                     if self.chatItems.count != list.count || self.chatItems.last?.uid != list.last?.uid || self.chatItems.last?.text != list.last?.text {
                         self.chatItems = list
                     }
@@ -382,10 +501,136 @@ final class AppState: ObservableObject {
                     if self.senderName.isEmpty && !remoteName.isEmpty {
                         self.updateSenderName(remoteName)
                     }
+                    self.handleDevReplyNotifications(items: list, unreadCount: unread, peekOnly: false)
                 case .failure(let err):
                     if !silent {
                         self.messagesError = err.localizedDescription
                     }
+                }
+            }
+        }
+    }
+
+    func sendPhotoAttachment(rawData: Data, note: String = "", onDone: @escaping (Bool) -> Void) {
+        guard !isSendingAttachment else {
+            onDone(false)
+            return
+        }
+        guard let image = UIImage(data: rawData),
+              let jpegData = image.jpegData(compressionQuality: 0.82),
+              !jpegData.isEmpty else {
+            messagesError = "Could not process selected photo."
+            onDone(false)
+            return
+        }
+        if jpegData.count > 5 * 1024 * 1024 {
+            messagesError = "Photo exceeds 5 MB limit."
+            onDone(false)
+            return
+        }
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyyMMdd-HHmmss"
+        let fname = "photo-\(fmt.string(from: Date())).jpg"
+        uploadAttachmentData(data: jpegData, fileName: fname, contentType: "image/jpeg", note: note, onDone: onDone)
+    }
+
+    func sendYigitzra1nLog(note: String = "", onDone: @escaping (Bool) -> Void) {
+        guard !isSendingAttachment else {
+            onDone(false)
+            return
+        }
+        let curStatus = status
+        let curTweaks = tweaks
+        DispatchQueue.global(qos: .userInitiated).async {
+            var lines: [String] = []
+            lines.append("yigitzra1n iOS Diagnostic Log")
+            lines.append("App Version: \(YIGITZRA1N_APP_VERSION)")
+            lines.append("Timestamp: \(ISO8601DateFormatter().string(from: Date()))")
+            if let st = curStatus {
+                lines.append("Board: \(st.board)")
+                lines.append("iOS: \(st.iosVersion)")
+                lines.append("Client ID: \(st.deviceClientId)")
+                lines.append("Root OK: \(st.rootOk)")
+                if let patches = st.installedPatches, !patches.isEmpty {
+                    let pstr = patches.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", ")
+                    lines.append("Installed OTA Patches: \(pstr)")
+                }
+            }
+            if let enc = try? JSONEncoder().encode(curTweaks), let tstr = String(data: enc, encoding: .utf8) {
+                lines.append("Tweaks: \(tstr)")
+            }
+            for logPath in ["/var/mobile/Library/Logs/yigitzra1n_sb.log", "/tmp/yigitzra1n_sb_tweak.log", "/var/log/yigitzra1n.log"] {
+                if let content = try? String(contentsOfFile: logPath, encoding: .utf8), !content.isEmpty {
+                    let tail = String(content.suffix(48_000))
+                    lines.append("\n--- \(logPath) ---")
+                    lines.append(tail)
+                }
+            }
+            let bodyText = lines.joined(separator: "\n") + "\n"
+            let rawData = Data(bodyText.utf8)
+            let fmt = DateFormatter()
+            fmt.dateFormat = "yyyyMMdd-HHmmss"
+            let fname = "yigitzra1n-ios-log-\(fmt.string(from: Date())).log"
+            let cleanNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalNote = cleanNote.isEmpty ? "yigitzra1n iOS diagnostic log" : cleanNote
+            DispatchQueue.main.async {
+                self.uploadAttachmentData(
+                    data: rawData,
+                    fileName: fname,
+                    contentType: "text/plain; charset=utf-8",
+                    note: finalNote,
+                    onDone: onDone
+                )
+            }
+        }
+    }
+
+    private func uploadAttachmentData(data: Data, fileName: String, contentType: String, note: String, onDone: @escaping (Bool) -> Void) {
+        isSendingAttachment = true
+        messagesError = nil
+        let nameToSend = senderName
+        let dispatchUpload: (DeviceStatus) -> Void = { st in
+            NetworkService.shared.sendAttachment(
+                clientId: st.deviceClientId,
+                fileName: fileName,
+                data: data,
+                contentType: contentType,
+                iosVersion: st.iosVersion,
+                board: st.board,
+                senderName: nameToSend,
+                note: note
+            ) { result in
+                DispatchQueue.main.async {
+                    self.isSendingAttachment = false
+                    switch result {
+                    case .success:
+                        self.loadMessages(silent: false)
+                        onDone(true)
+                    case .failure(let err):
+                        self.messagesError = err.localizedDescription
+                        onDone(false)
+                    }
+                }
+            }
+        }
+        if let st = status, !st.deviceClientId.isEmpty {
+            dispatchUpload(st)
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let st = try HelperBridge.shared.fetchStatus()
+                DispatchQueue.main.async {
+                    self.status = st
+                    self.tweaks = st.tweaks
+                    self.savedTweaks = st.tweaks
+                    dispatchUpload(st)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.isSendingAttachment = false
+                    self.messagesError = "Could not read device ID: \(error.localizedDescription)"
+                    onDone(false)
                 }
             }
         }

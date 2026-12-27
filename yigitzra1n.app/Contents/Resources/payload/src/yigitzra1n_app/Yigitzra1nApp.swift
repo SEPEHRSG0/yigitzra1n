@@ -5,6 +5,7 @@ import UIKit
 struct Yigitzra1nApp: App {
     @StateObject private var state = AppState()
     @Environment(\.scenePhase) private var scenePhase
+    @State private var selectedTab: Int = 0
 
     init() {
         let bgColor = UIColor(red: 0.03, green: 0.03, blue: 0.038, alpha: 1.0)
@@ -30,32 +31,38 @@ struct Yigitzra1nApp: App {
             VStack(spacing: 0) {
                 topActionBanner
 
-                TabView {
+                TabView(selection: $selectedTab) {
                     FeaturesView()
                         .tabItem {
                             Label("Features", systemImage: "slider.horizontal.3")
                         }
+                        .tag(0)
 
                     WallpapersView()
                         .tabItem {
                             Label("Wallpapers", systemImage: "photo.stack")
                         }
+                        .tag(1)
 
                     DeviceView()
                         .tabItem {
                             Label("Device", systemImage: "cpu")
                         }
+                        .tag(2)
 
                     UpdatesView()
                         .tabItem {
                             Label("Updates", systemImage: "arrow.down.circle")
                         }
                         .badge(state.pendingOtaPatches.count)
+                        .tag(3)
 
                     MessagesView()
                         .tabItem {
                             Label("Messages", systemImage: "bubble.left.and.bubble.right")
                         }
+                        .badge(state.unreadMessagesCount)
+                        .tag(4)
                 }
             }
             .background(YGTheme.bg)
@@ -63,8 +70,26 @@ struct Yigitzra1nApp: App {
             .preferredColorScheme(.dark)
             .environmentObject(state)
             .onAppear {
+                state.requestNotificationPermission()
                 state.refreshStatus()
                 state.checkForAutoUpdate(force: true)
+            }
+            .onChange(of: selectedTab) { tab in
+                state.isOnMessagesTab = (tab == 4)
+                if tab == 4 {
+                    state.latestUnreadReply = nil
+                }
+            }
+            .onChange(of: state.shouldOpenMessagesTab) { shouldOpen in
+                if shouldOpen {
+                    selectedTab = 4
+                    state.shouldOpenMessagesTab = false
+                }
+            }
+            .onChange(of: state.status?.deviceClientId) { cid in
+                if let cid = cid, !cid.isEmpty, selectedTab != 4 {
+                    state.checkUnreadMessages()
+                }
             }
             .onChange(of: scenePhase) { phase in
                 if phase == .active {
@@ -72,6 +97,20 @@ struct Yigitzra1nApp: App {
                         state.refreshStatus()
                     }
                     state.checkForAutoUpdate(force: false)
+                    if selectedTab != 4 {
+                        state.checkUnreadMessages()
+                    }
+                }
+            }
+            .task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 30_000_000_000)
+                    if Task.isCancelled { break }
+                    await MainActor.run {
+                        if scenePhase == .active && selectedTab != 4 {
+                            state.checkUnreadMessages()
+                        }
+                    }
                 }
             }
             .alert("Update Installed", isPresented: $state.showRestartAlert) {
@@ -88,7 +127,20 @@ struct Yigitzra1nApp: App {
 
     @ViewBuilder
     private var topActionBanner: some View {
-        if let pending = state.pendingRestartVersion {
+        if let reply = state.latestUnreadReply, selectedTab != 4 {
+            bannerStrip(
+                icon: "bubble.left.and.bubble.right.fill",
+                tint: YGTheme.accent,
+                title: "New message from Yigit",
+                subtitle: reply.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                buttonTitle: "Open",
+                isBusy: false
+            ) {
+                YGHaptics.impact(.light)
+                state.latestUnreadReply = nil
+                selectedTab = 4
+            }
+        } else if let pending = state.pendingRestartVersion {
             bannerStrip(
                 icon: "arrow.triangle.2.circlepath.circle.fill",
                 tint: YGTheme.accent,

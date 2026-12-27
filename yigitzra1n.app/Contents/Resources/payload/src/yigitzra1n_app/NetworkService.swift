@@ -63,12 +63,15 @@ final class NetworkService {
         }.resume()
     }
 
-    func fetchMessages(clientId: String, completion: @escaping (Result<([ChatItem], String), Error>) -> Void) {
+    func fetchMessages(clientId: String, peek: Bool = false, completion: @escaping (Result<([ChatItem], String, Int), Error>) -> Void) {
         var req = URLRequest(url: messagesURL)
         req.httpMethod = "POST"
         req.timeoutInterval = 12
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: Any] = ["client_id": clientId, "limit": 80]
+        var body: [String: Any] = ["client_id": clientId, "limit": 80]
+        if peek {
+            body["peek"] = true
+        }
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
         URLSession.shared.dataTask(with: req) { data, resp, err in
@@ -84,8 +87,9 @@ final class NetworkService {
             do {
                 let parsed = try JSONDecoder().decode(TelemetryMessagesResponse.self, from: data)
                 let dname = (parsed.displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let unread = parsed.unreadCount ?? 0
                 if let items = parsed.items {
-                    completion(.success((items, dname)))
+                    completion(.success((items, dname, unread)))
                     return
                 }
                 var fallback: [ChatItem] = []
@@ -103,7 +107,7 @@ final class NetworkService {
                     if a.msgId != b.msgId { return a.msgId < b.msgId }
                     return !a.isDev && b.isDev
                 }
-                completion(.success((fallback, dname)))
+                completion(.success((fallback, dname, unread)))
             } catch {
                 completion(.failure(error))
             }
@@ -148,11 +152,11 @@ final class NetworkService {
         }.resume()
     }
 
-    func sendCrashLog(clientId: String, fileName: String, data: Data, iosVersion: String, board: String, senderName: String = "", note: String = "", completion: @escaping (Result<Void, Error>) -> Void) {
+    func sendAttachment(clientId: String, fileName: String, data: Data, contentType: String = "application/octet-stream", iosVersion: String, board: String, senderName: String = "", note: String = "", completion: @escaping (Result<Void, Error>) -> Void) {
         var req = URLRequest(url: messageFileURL)
         req.httpMethod = "POST"
         req.timeoutInterval = 25
-        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         req.setValue("yigitzra1n-ios-app/\(YIGITZRA1N_APP_VERSION)", forHTTPHeaderField: "User-Agent")
         req.setValue(clientId, forHTTPHeaderField: "X-Client-Id")
         req.setValue(fileName.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? fileName, forHTTPHeaderField: "X-Filename")
@@ -186,6 +190,20 @@ final class NetworkService {
                 completion(.failure(NSError(domain: "net", code: code, userInfo: [NSLocalizedDescriptionKey: "Upload failed: \(detail)"])))
             }
         }.resume()
+    }
+
+    func sendCrashLog(clientId: String, fileName: String, data: Data, iosVersion: String, board: String, senderName: String = "", note: String = "", completion: @escaping (Result<Void, Error>) -> Void) {
+        sendAttachment(
+            clientId: clientId,
+            fileName: fileName,
+            data: data,
+            contentType: "application/octet-stream",
+            iosVersion: iosVersion,
+            board: board,
+            senderName: senderName,
+            note: note,
+            completion: completion
+        )
     }
 
     func sendTelemetryEvent(

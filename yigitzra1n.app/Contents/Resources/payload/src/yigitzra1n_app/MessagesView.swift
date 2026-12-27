@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import PhotosUI
 
 struct MessagesView: View {
     @EnvironmentObject var state: AppState
@@ -8,6 +9,9 @@ struct MessagesView: View {
     @State private var nameDraft = ""
     @State private var copiedId = false
     @State private var showCrashSheet = false
+    @State private var selectedPhotoItem: PhotosPickerItem? = nil
+    @State private var pendingPhotoData: Data? = nil
+    @State private var pendingLogAttach: Bool = false
 
     private static let tsFormatter: DateFormatter = {
         let fmt = DateFormatter()
@@ -199,16 +203,73 @@ struct MessagesView: View {
                 Divider()
                     .background(YGTheme.border)
 
-                HStack(spacing: 10) {
+                if pendingPhotoData != nil || pendingLogAttach {
+                    HStack(spacing: 10) {
+                        if let pdata = pendingPhotoData, let uiImg = UIImage(data: pdata) {
+                            Image(uiImage: uiImg)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 36, height: 36)
+                                .clipped()
+                                .cornerRadius(6)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Photo attached")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundColor(YGTheme.primary)
+                                Text(formatByteCount(pdata.count))
+                                    .font(.caption2.monospaced())
+                                    .foregroundColor(YGTheme.secondary)
+                            }
+                        } else if pendingLogAttach {
+                            Image(systemName: "doc.plaintext")
+                                .font(.system(size: 18))
+                                .foregroundColor(YGTheme.accent)
+                                .frame(width: 36, height: 36)
+                                .background(YGTheme.card)
+                                .cornerRadius(6)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("yigitzra1n iOS log")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundColor(YGTheme.primary)
+                                Text("Status, tweaks & tweak log")
+                                    .font(.caption2)
+                                    .foregroundColor(YGTheme.secondary)
+                            }
+                        }
+                        Spacer()
+                        Button("Remove") {
+                            pendingPhotoData = nil
+                            selectedPhotoItem = nil
+                            pendingLogAttach = false
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundColor(YGTheme.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(YGTheme.card)
+                }
+
+                HStack(spacing: 8) {
+                    PhotosPicker(selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared()) {
+                        Image(systemName: "photo.circle.fill")
+                            .font(.system(size: 26))
+                            .foregroundColor(pendingPhotoData != nil ? YGTheme.accent : YGTheme.secondary)
+                    }
+                    .accessibilityLabel("Attach Photo")
+
                     Button {
                         dismissKeyboard()
-                        showCrashSheet = true
+                        pendingPhotoData = nil
+                        selectedPhotoItem = nil
+                        pendingLogAttach.toggle()
                     } label: {
-                        Image(systemName: "paperclip.circle.fill")
-                            .font(.system(size: 28))
-                            .foregroundColor(YGTheme.secondary)
+                        Image(systemName: "doc.text.fill")
+                            .font(.system(size: 20))
+                            .foregroundColor(pendingLogAttach ? YGTheme.accent : YGTheme.secondary)
+                            .frame(width: 28, height: 28)
                     }
-                    .accessibilityLabel("Send Crash Log")
+                    .accessibilityLabel("Attach yigitzra1n Log")
 
                     TextField("Write a message...", text: $draft, axis: .vertical)
                         .lineLimit(1...5)
@@ -218,26 +279,56 @@ struct MessagesView: View {
                         .cornerRadius(12)
                         .foregroundColor(YGTheme.primary)
 
+                    let isBusy = state.isSendingMessage || state.isSendingAttachment
+                    let canSend = pendingPhotoData != nil || pendingLogAttach || draft.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2
                     Button {
                         let textToSend = draft
-                        state.sendMessage(text: textToSend) { ok in
-                            if ok { draft = "" }
+                        if let pdata = pendingPhotoData {
+                            state.sendPhotoAttachment(rawData: pdata, note: textToSend) { ok in
+                                if ok {
+                                    draft = ""
+                                    pendingPhotoData = nil
+                                    selectedPhotoItem = nil
+                                }
+                            }
+                        } else if pendingLogAttach {
+                            state.sendYigitzra1nLog(note: textToSend) { ok in
+                                if ok {
+                                    draft = ""
+                                    pendingLogAttach = false
+                                }
+                            }
+                        } else {
+                            state.sendMessage(text: textToSend) { ok in
+                                if ok { draft = "" }
+                            }
                         }
                     } label: {
-                        if state.isSendingMessage {
+                        if isBusy {
                             ProgressView()
                                 .frame(width: 36, height: 36)
                         } else {
                             Image(systemName: "arrow.up.circle.fill")
                                 .font(.system(size: 30))
-                                .foregroundColor(draft.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 ? YGTheme.primary : YGTheme.secondary)
+                                .foregroundColor(canSend ? YGTheme.primary : YGTheme.secondary)
                         }
                     }
-                    .disabled(state.isSendingMessage || draft.trimmingCharacters(in: .whitespacesAndNewlines).count < 2)
+                    .disabled(isBusy || !canSend)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
                 .background(YGTheme.bg)
+            }
+            .onChange(of: selectedPhotoItem) { newItem in
+                guard let item = newItem else { return }
+                Task {
+                    if let data = try? await item.loadTransferable(type: Data.self) {
+                        await MainActor.run {
+                            pendingLogAttach = false
+                            pendingPhotoData = data
+                        }
+                    }
+                }
             }
             .background(YGTheme.bg)
             .navigationTitle("Messages")
@@ -266,7 +357,12 @@ struct MessagesView: View {
                 }
             }
             .onAppear {
+                state.isOnMessagesTab = true
+                state.latestUnreadReply = nil
                 state.loadMessages()
+            }
+            .onDisappear {
+                state.isOnMessagesTab = false
             }
             .task {
                 while !Task.isCancelled {

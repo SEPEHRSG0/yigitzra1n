@@ -44,6 +44,7 @@ struct TweaksConfig: Codable, Equatable {
     var compactDi: Bool = false
     var homeSafeArea: Bool = false
     var statusBarStyle: String = ""
+    var xGestures: Bool = false
     var tapToWake: Bool = false
     var alwaysOnDisplay: Bool = false
     var chargeLimit: Bool = false
@@ -75,6 +76,7 @@ struct TweaksConfig: Codable, Equatable {
         case compactDi = "compact_di"
         case homeSafeArea = "home_safe_area"
         case statusBarStyle = "status_bar_style"
+        case xGestures = "x_gestures"
         case tapToWake = "tap_to_wake"
         case alwaysOnDisplay = "always_on_display"
         case chargeLimit = "charge_limit"
@@ -116,6 +118,7 @@ struct TweaksConfig: Codable, Equatable {
         compactDi = Self.flexBool(c, .compactDi, false)
         homeSafeArea = Self.flexBool(c, .homeSafeArea, false)
         statusBarStyle = (try? c.decode(String.self, forKey: .statusBarStyle)) ?? ""
+        xGestures = Self.flexBool(c, .xGestures, false)
         tapToWake = Self.flexBool(c, .tapToWake, false)
         alwaysOnDisplay = Self.flexBool(c, .alwaysOnDisplay, false)
         chargeLimit = Self.flexBool(c, .chargeLimit, false)

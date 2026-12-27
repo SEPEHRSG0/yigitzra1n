@@ -81,6 +81,16 @@
       </header>
 
       <main class="workspace" id="workspace">
+        <div id="msg-toast" class="msg-toast" role="status" aria-live="polite" hidden>
+          <div class="msg-toast-body">
+            <strong id="msg-toast-title">New message from Yigit</strong>
+            <span id="msg-toast-text" class="muted"></span>
+          </div>
+          <div class="msg-toast-actions">
+            <button type="button" class="btn btn-accent btn-xs" id="msg-toast-open">Open</button>
+            <button type="button" class="btn btn-quiet btn-xs" id="msg-toast-dismiss">Dismiss</button>
+          </div>
+        </div>
         <section id="tab-main" class="pane">
           <div class="main-hero">
             <img class="phone-img" id="main-phone-img" src="/assets/iphone6s.png" alt="iPhone 6s" width="84" height="172" fetchpriority="high">
@@ -247,6 +257,7 @@
 
               <div id="msg-img-preview" class="attach-preview" hidden>
                 <img id="msg-img-thumb" src="" alt="Selected attachment preview" width="44" height="44">
+                <div id="msg-log-icon" class="attach-log-badge mono" hidden>LOG</div>
                 <div class="attach-preview-meta">
                   <span id="msg-img-name" class="mono">image.png</span>
                   <span id="msg-img-size" class="mono muted">0 KB</span>
@@ -257,8 +268,9 @@
               <form id="msg-form" class="chat-form">
                 <input type="file" id="msg-file-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
                 <button type="button" class="btn btn-quiet" id="msg-attach-btn" title="Attach image (PNG, JPG, WebP, GIF)">Photo</button>
+                <button type="button" class="btn btn-quiet" id="msg-attach-log-btn" title="Attach current yigitzra1n console log">Log</button>
                 <label for="msg-input" class="visually-hidden">Message</label>
-                <textarea id="msg-input" class="chat-textarea" maxlength="1500" placeholder="Message Yigit... (drop or paste an image)"></textarea>
+                <textarea id="msg-input" class="chat-textarea" maxlength="1500" placeholder="Message Yigit... (drop/paste image or click Log)"></textarea>
                 <button type="submit" id="msg-send-btn" class="btn btn-accent">Send</button>
               </form>
             </div>
@@ -298,6 +310,7 @@
           </div>
           <div class="log-head-right">
             <label class="chk chk-log"><input type="checkbox" id="opt-show-errors"> Errors</label>
+            <button type="button" class="btn btn-quiet" id="con-send-log-btn" title="Attach this log to Messages">Send Log</button>
             <button type="button" class="btn btn-quiet" id="con-copy-btn">Copy</button>
             <button type="button" class="btn btn-quiet" id="con-clear-btn">Clear</button>
             <button type="button" class="btn btn-quiet btn-danger" id="con-stop-btn" disabled>Stop</button>

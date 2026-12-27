@@ -458,39 +458,39 @@ static NSString *read_clean_client_id_file(NSString *path) {
     return s;
 }
 
+static BOOL is_quarantined_shared_client_id(NSString *cid) {
+    if (!cid) return NO;
+    return [cid isEqualToString:@"1732f71e8021996a"] ||
+           [cid isEqualToString:@"de71b6b78390377e"] ||
+           [cid isEqualToString:@"9845ef1c73bd09e9"] ||
+           [cid isEqualToString:@"b7168fd07c5a527a"];
+}
+
 static NSString *derive_device_client_id(NSDictionary *mg) {
+    (void)mg;
     NSString *pinned = read_clean_client_id_file(@YG_CLIENT_ID_PATH);
-    if (pinned) return pinned;
+    if (pinned && !is_quarantined_shared_client_id(pinned)) return pinned;
     NSString *cached = read_clean_client_id_file(@YG_CLIENT_ID_CACHE);
-    if (cached) return cached;
-
-    NSDictionary *ce = mg[@"CacheExtra"];
-    NSMutableString *seed = [NSMutableString string];
-    id imgId = ce[@"4qfpxrvLtWillIHpIsVgMA"];
-    id prodHash = ce[@"TZ/0j62wM3D0CuRt+Nc/Lw"];
-    id cacheUuid = mg[@"CacheUUID"];
-    if ([imgId isKindOfClass:[NSString class]]) [seed appendString:imgId];
-    if ([prodHash isKindOfClass:[NSData class]]) {
-        const uint8_t *b = [(NSData *)prodHash bytes];
-        for (NSUInteger i = 0; i < [(NSData *)prodHash length]; i++) [seed appendFormat:@"%02x", b[i]];
-    }
-    if (seed.length == 0 && [cacheUuid isKindOfClass:[NSString class]]) [seed appendString:cacheUuid];
-    if (seed.length == 0) {
-        uint8_t rnd[16];
-        arc4random_buf(rnd, sizeof(rnd));
-        for (size_t i = 0; i < sizeof(rnd); i++) [seed appendFormat:@"%02x", rnd[i]];
+    if (cached && !is_quarantined_shared_client_id(cached)) return cached;
+    if (cached && is_quarantined_shared_client_id(cached)) {
+        unlink(YG_CLIENT_ID_CACHE);
     }
 
-    NSData *pwData = [seed dataUsingEncoding:NSUTF8StringEncoding];
-    const char *salt = "yigitzra1n:one-way-anon-client:v1";
-    uint8_t dk[32];
-    CCKeyDerivationPBKDF(kCCPBKDF2, (const char *)pwData.bytes, pwData.length,
-                         (const uint8_t *)salt, strlen(salt),
-                         kCCPRFHmacAlgSHA256, 100000, dk, sizeof(dk));
+    uint8_t rnd[8];
+    arc4random_buf(rnd, sizeof(rnd));
     NSMutableString *hex = [NSMutableString stringWithCapacity:16];
-    for (int i = 0; i < 8; i++) [hex appendFormat:@"%02x", dk[i]];
+    for (int i = 0; i < 8; i++) [hex appendFormat:@"%02x", rnd[i]];
     NSData *outData = [hex dataUsingEncoding:NSUTF8StringEncoding];
-    if (outData) write_data_atomic_fsync(outData, @YG_CLIENT_ID_CACHE, 501, 501, 0644);
+    if (outData) {
+        write_data_atomic_fsync(outData, @YG_CLIENT_ID_CACHE, 501, 501, 0644);
+        if (geteuid() == 0 && (!pinned || is_quarantined_shared_client_id(pinned))) {
+            [[NSFileManager defaultManager] createDirectoryAtPath:@"/usr/local/share/yigitzra1n"
+                                      withIntermediateDirectories:YES
+                                                       attributes:nil
+                                                            error:nil];
+            write_data_atomic_fsync(outData, @YG_CLIENT_ID_PATH, 0, 0, 0644);
+        }
+    }
     return hex;
 }
 
@@ -1157,6 +1157,7 @@ static int cmd_status(void) {
         @"compact_di": (diActive && [ygSbP[@"compact_di"] boolValue]) ? @YES : @NO,
         @"home_safe_area": (diActive && [ygSbP[@"home_safe_area"] boolValue]) ? @YES : @NO,
         @"status_bar_style": sbStyle,
+        @"x_gestures": [ygSbP[@"x_gestures"] boolValue] ? @YES : @NO,
         @"tap_to_wake": @([ce[@"yZf3GTRMGTuwSV/lD7Cagw"] boolValue]),
         @"always_on_display": @([ce[@"j8/Omm6s1lsmTDFsXjsBfA"] boolValue]),
         @"charge_limit": @([ce[@"37NVydb//GP/GrhuTN+exg"] boolValue]),
@@ -1354,12 +1355,13 @@ static BOOL apply_tweaks_dict(NSDictionary *cfg, BOOL saveState, NSString **errO
     BOOL fixDiCorners = diActive && [cfg[@"fix_di_corners"] boolValue];
     BOOL compactDi = diActive && [cfg[@"compact_di"] boolValue];
     BOOL homeSafeArea = diActive && [cfg[@"home_safe_area"] boolValue];
+    BOOL xGestures = [cfg[@"x_gestures"] boolValue];
     NSString *sbStyle = (diActive && [cfg[@"status_bar_style"] isKindOfClass:[NSString class]]) ? cfg[@"status_bar_style"] : @"";
     if (![sbStyle isEqualToString:@"dynamic_split"]) sbStyle = @"";
     BOOL hasSim = read_has_sim();
     BOOL showRealCarrier = (cfg[@"show_real_carrier"] != nil) ? [cfg[@"show_real_carrier"] boolValue] : NO;
     sync_statusbar_carrier_state(hasSim, showRealCarrier);
-    if (fixDiCorners || compactDi || homeSafeArea || sbStyle.length > 0 || aodOn || cfg[@"show_real_carrier"] != nil) {
+    if (fixDiCorners || compactDi || homeSafeArea || sbStyle.length > 0 || aodOn || xGestures || cfg[@"show_real_carrier"] != nil) {
         write_plist_atomic(@{
             @"dynamic_island_enabled": diActive ? @YES : @NO,
             @"fix_di_corners": fixDiCorners ? @YES : @NO,
@@ -1367,6 +1369,7 @@ static BOOL apply_tweaks_dict(NSDictionary *cfg, BOOL saveState, NSString **errO
             @"home_safe_area": homeSafeArea ? @YES : @NO,
             @"status_bar_style": sbStyle,
             @"aod_lcd_fix": aodOn ? @YES : @NO,
+            @"x_gestures": xGestures ? @YES : @NO,
             @"show_real_carrier": showRealCarrier ? @YES : @NO
         }, @YG_SB_PREFS_PATH, 501, 501, 0644);
     } else {

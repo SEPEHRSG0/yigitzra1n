@@ -1,10 +1,12 @@
 #import <Foundation/NSObject.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSBundle.h>
 #import <Foundation/NSCharacterSet.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSValue.h>
 #include <dlfcn.h>
+#include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <pthread.h>
@@ -240,7 +242,24 @@ static YGSize (*g_orig_minCompactSize)(id, SEL) = NULL;
 static Class (*g_orig_sbVisualProviderClass)(id, SEL) = NULL;
 static Class (*g_orig_vpSubclass)(id, SEL, id, id) = NULL;
 static YGRect (*g_orig_sensorAreaRect)(id, SEL) = NULL;
-static double (*g_orig_trailingScale)(id, SEL, double, BOOL) = NULL;
+static double (*g_orig_cellSize)(id, SEL, NSInteger, double, double *);
+static YGEdgeInsets (*g_orig_edges)(id, SEL);
+static double (*g_orig_powerWidth)(id, SEL);
+static NSString *(*g_orig_lockName)(id, SEL);
+static NSString *(*g_orig_lockContentName)(id, SEL) = NULL;
+static void (*g_orig_lockViewLayout)(id, SEL) = NULL;
+static void (*g_orig_lockContentLayout)(id, SEL) = NULL;
+static YGEdgeInsets (*g_orig_compactLegible)(id, SEL) = NULL;
+static BOOL g_used_lock_fallback = NO;
+static NSUInteger (*g_orig_gridType)(id, SEL);
+static void (*g_orig_qaLayout)(id, SEL) = NULL;
+static id (*g_orig_dsStyleAttrs)(id, SEL, NSInteger) = NULL;
+static double (*g_orig_dsNormalIconScale)(id, SEL) = NULL;
+static void (*g_orig_dsUpdateItemScale)(id, SEL, id, double) = NULL;
+static double (*g_orig_dsTrailingScaleFixed)(id, SEL, double, BOOL) = NULL;
+static double (*g_orig_dsLeadingScaleFixed)(id, SEL, double) = NULL;
+static double (*g_orig_ccHeaderHeight)(id, SEL) = NULL;
+static void (*g_orig_hpLayoutSubviews)(id, SEL) = NULL;
 static YGEdgeInsets (*g_orig_portraitInsets)(id, SEL) = NULL;
 static void (*g_orig_viewSetContCR)(id, SEL, double) = NULL;
 static void (*g_orig_sacvSetContCR)(id, SEL, double) = NULL;
@@ -254,18 +273,30 @@ static void (*g_orig_savcViewWillLayout)(id, SEL) = NULL;
 static void (*g_orig_primaryFrameChanged)(id, SEL, id, YGRect) = NULL;
 static void (*g_orig_setCAFlipbook)(id, SEL, BOOL) = NULL;
 static void (*g_orig_setFlipbookDisabled)(id, SEL, BOOL) = NULL;
+static NSInteger (*g_orig_bsHomeButtonType)(id, SEL) = NULL;
+static id (*g_orig_homeBtnInit4)(id, SEL, id, NSInteger, id, id) = NULL;
+static id (*g_orig_homeBtnInit2)(id, SEL, id, NSInteger) = NULL;
+static id (*g_orig_homeBtnActionsInit)(id, SEL, NSInteger) = NULL;
+static id (*g_orig_lockBtnInit8)(id, SEL, id, id, id, id, id, id, NSInteger, BOOL) = NULL;
+static id (*g_orig_lockBtnInit6)(id, SEL, id, id, id, id, id, NSInteger) = NULL;
+static id (*g_orig_lockBtnActionsInit)(id, SEL, NSInteger, id) = NULL;
+static id (*g_orig_volBtnInit3)(id, SEL, id, id, NSInteger) = NULL;
+static NSInteger g_real_home_button_type = 1;
 
 static Class g_forced_vp_class = Nil;
 static Class g_stui_legacy_phone = Nil;
 static Class g_stui_phone = Nil;
+static Class g_stui_fallback = Nil;
 static Class g_stui_dynamic_split = Nil;
 static Class g_ui_legacy_phone = Nil;
 static Class g_ui_phone = Nil;
+static Class g_ui_fallback = Nil;
 static Class g_ui_dynamic_split = Nil;
 static BOOL g_home_safe_area = NO;
 static BOOL g_compact_di = NO;
 static BOOL g_ios18 = NO;
 static BOOL g_d11_ios18 = NO;
+static BOOL g_tight_di;
 static NSInteger g_di_subtype = 0;
 static BOOL g_force_stui_split = NO;
 static BOOL g_logged_sensor_rect = NO;
@@ -319,6 +350,11 @@ static BOOL read_mg_has_dynamic_island(void) {
     if (![art isKindOfClass:[NSDictionary class]]) return NO;
     NSInteger sub = [art[@"ArtworkDeviceSubType"] integerValue];
     g_di_subtype = sub;
+    if ((sub == 2556 || sub == 2796) && g_ios18) {
+        write_log([ce[@"YlEtTtHlNesRBMal1CqRaA"] boolValue]
+                  ? "DI: DeviceSupportsDynamicIsland set in plist"
+                  : "DI: DeviceSupportsDynamicIsland missing or false in plist");
+    }
     return (sub == 2556 || sub == 2796 || sub == 2622 || sub == 2868);
 }
 
@@ -328,15 +364,266 @@ static double yg_maxCornerRadius(id self, SEL _cmd) {
     return 43.67;
 }
 
+// Home only. N56 (2) has the Plus grid with a 38 pt top, N61 (1) the 4.7" grid.
+static NSUInteger yg_gridType(id self, SEL cmd) {
+    (void)self;
+    (void)cmd;
+    return (g_d11_ios18 || g_screen_w == 414.0) ? 2 : 1;
+}
+
+static void yg_qaLayoutSubviews(id self, SEL cmd) {
+    if (g_orig_qaLayout) g_orig_qaLayout(self, cmd);
+    if (!self) return;
+    YGRect b = ((YGRect (*)(id, SEL))objc_msgSend)(self, sel_registerName("bounds"));
+    if (b.size.width < 200.0 || b.size.width > 450.0 || b.size.height < 300.0) return;
+    id leftBtn = nil, rightBtn = nil;
+    SEL flSel = sel_registerName("flashlightButton");
+    SEL camSel = sel_registerName("cameraButton");
+    if ([self respondsToSelector:flSel]) leftBtn = ((id (*)(id, SEL))objc_msgSend)(self, flSel);
+    if ([self respondsToSelector:camSel]) rightBtn = ((id (*)(id, SEL))objc_msgSend)(self, camSel);
+    if (!leftBtn && !rightBtn && [self respondsToSelector:sel_registerName("buttons")]) {
+        NSArray *arr = ((NSArray *(*)(id, SEL))objc_msgSend)(self, sel_registerName("buttons"));
+        if ([arr isKindOfClass:[NSArray class]] && arr.count >= 2) {
+            leftBtn = arr[0];
+            rightBtn = arr[1];
+        }
+    }
+    SEL frameSel = sel_registerName("frame");
+    SEL setFrameSel = sel_registerName("setFrame:");
+    double insetX = 36.0;
+    double bottomGap = 36.0;
+    if (leftBtn) {
+        YGRect f = ((YGRect (*)(id, SEL))objc_msgSend)(leftBtn, frameSel);
+        if (f.size.width > 10.0 && f.size.height > 10.0) {
+            f.origin.x = insetX;
+            f.origin.y = b.size.height - bottomGap - f.size.height;
+            ((void (*)(id, SEL, YGRect))objc_msgSend)(leftBtn, setFrameSel, f);
+        }
+    }
+    if (rightBtn) {
+        YGRect f = ((YGRect (*)(id, SEL))objc_msgSend)(rightBtn, frameSel);
+        if (f.size.width > 10.0 && f.size.height > 10.0) {
+            f.origin.x = b.size.width - insetX - f.size.width;
+            f.origin.y = b.size.height - bottomGap - f.size.height;
+            ((void (*)(id, SEL, YGRect))objc_msgSend)(rightBtn, setFrameSel, f);
+        }
+    }
+}
+
+static double yg_dsNormalIconScale(id self, SEL cmd) {
+    double orig = g_orig_dsNormalIconScale ? g_orig_dsNormalIconScale(self, cmd) : 1.0;
+    return fmax(orig, 1.24);
+}
+
+static id yg_dsStyleAttrs(id self, SEL cmd, NSInteger style) {
+    id attrs = g_orig_dsStyleAttrs ? g_orig_dsStyleAttrs(self, cmd, style) : nil;
+    if (attrs && [attrs respondsToSelector:sel_registerName("iconScale")] &&
+        [attrs respondsToSelector:sel_registerName("setIconScale:")]) {
+        double cur = ((double (*)(id, SEL))objc_msgSend)(attrs, sel_registerName("iconScale"));
+        if (cur > 0.1 && cur < 1.24) {
+            ((void (*)(id, SEL, double))objc_msgSend)(attrs, sel_registerName("setIconScale:"), 1.24);
+            static BOOL logged_is = NO;
+            if (!logged_is) {
+                logged_is = YES;
+                char buf[96];
+                snprintf(buf, sizeof(buf), "6s styleAttributes iconScale %.2f -> 1.24", cur);
+                write_log(buf);
+            }
+        }
+    }
+    return attrs;
+}
+
+static double yg_dsFixedScale1(id self, SEL cmd, double w, BOOL privacy) {
+    (void)self;
+    (void)cmd;
+    (void)w;
+    (void)privacy;
+    return 1.0;
+}
+
+static double yg_dsFixedLeading1(id self, SEL cmd, double w) {
+    (void)self;
+    (void)cmd;
+    (void)w;
+    return 1.0;
+}
+
+static void yg_dsUpdateItemScale(id self, SEL cmd, id item, double scale) {
+    if (scale > 0.01 && scale < 1.0) scale = 1.0;
+    if (g_orig_dsUpdateItemScale) g_orig_dsUpdateItemScale(self, cmd, item, scale);
+}
+
+static double yg_powerWidth(id self, SEL cmd) {
+    // iOS 16 constrains the icon to 42 pt and leaves a 2 pt label gap.
+    return fmax(90.0, g_orig_powerWidth(self, cmd));
+}
+
+typedef struct {
+    double m11, m12, m13, m14;
+    double m21, m22, m23, m24;
+    double m31, m32, m33, m34;
+    double m41, m42, m43, m44;
+} YGTransform3D;
+
+static id yg_find_package_view(id view, int depth) {
+    if (!view || depth > 4) return nil;
+    const char *cn = class_getName(object_getClass(view));
+    if (cn && strstr(cn, "PackageView") != NULL) return view;
+    Ivar iv = class_getInstanceVariable(object_getClass(view), "_lockView");
+    if (iv) {
+        id lv = object_getIvar(view, iv);
+        if (lv) return lv;
+    }
+    if ([view respondsToSelector:sel_registerName("subviews")]) {
+        NSArray *subs = ((NSArray *(*)(id, SEL))objc_msgSend)(view, sel_registerName("subviews"));
+        for (id sv in subs) {
+            id found = yg_find_package_view(sv, depth + 1);
+            if (found) return found;
+        }
+    }
+    return nil;
+}
+
+static void yg_scale_fallback_lock(id view) {
+    if (!view || !g_used_lock_fallback) return;
+    YGRect b = ((YGRect (*)(id, SEL))objc_msgSend)(view, sel_registerName("bounds"));
+    if (b.size.height > 54.0) return;
+    id target = yg_find_package_view(view, 0) ?: view;
+    id layer = [target respondsToSelector:sel_registerName("layer")]
+        ? ((id (*)(id, SEL))objc_msgSend)(target, sel_registerName("layer"))
+        : nil;
+    if (!layer) return;
+    double s = g_d11_ios18 ? 0.80 : 0.82;
+    double tx = g_d11_ios18 ? 0.5 : 0.5;
+    double ty = g_d11_ios18 ? -0.8 : -0.6;
+    YGTransform3D t = {
+        s, 0, 0, 0,
+        0, s, 0, 0,
+        0, 0, 1, 0,
+        tx, ty, 0, 1
+    };
+    ((void (*)(id, SEL, YGTransform3D))objc_msgSend)(layer, sel_registerName("setSublayerTransform:"), t);
+    static BOOL logged_lock_scale = NO;
+    if (!logged_lock_scale) {
+        logged_lock_scale = YES;
+        char buf[160];
+        snprintf(buf, sizeof(buf), "scaled fallback lock %s (%.1fx%.1f) -> s=%.2f ty=%.1f",
+                 class_getName(object_getClass(target)), b.size.width, b.size.height, s, ty);
+        write_log(buf);
+    }
+}
+
+static NSString *yg_resolve_lock_package(id self, NSString *name) {
+    if (![name isKindOfClass:[NSString class]] || ![name hasPrefix:@"lock@"]) return name;
+    NSBundle *bundle = [NSBundle bundleForClass:[self class]];
+    if ([bundle pathForResource:name ofType:@"ca"]) return name;
+    for (NSString *alt in @[@"lock@2x-812h", @"lock@2x-896h", @"lock@3x-812h", @"lock@3x-d73"]) {
+        if ([bundle pathForResource:alt ofType:@"ca"]) {
+            g_used_lock_fallback = YES;
+            static BOOL logged_lock = NO;
+            if (!logged_lock) {
+                logged_lock = YES;
+                char buf[160];
+                snprintf(buf, sizeof(buf), "lock package %s -> %s", name.UTF8String, alt.UTF8String);
+                write_log(buf);
+            }
+            return alt;
+        }
+    }
+    return name;
+}
+
+static NSString *yg_lockName(id self, SEL cmd) {
+    NSString *name = g_orig_lockName ? g_orig_lockName(self, cmd) : nil;
+    return yg_resolve_lock_package(self, name);
+}
+
+static NSString *yg_lockContentName(id self, SEL cmd) {
+    NSString *name = g_orig_lockContentName ? g_orig_lockContentName(self, cmd) : nil;
+    return yg_resolve_lock_package(self, name);
+}
+
+static void yg_lockViewLayout(id self, SEL cmd) {
+    if (g_orig_lockViewLayout) g_orig_lockViewLayout(self, cmd);
+    yg_scale_fallback_lock(self);
+}
+
+static void yg_lockContentLayout(id self, SEL cmd) {
+    if (g_orig_lockContentLayout) g_orig_lockContentLayout(self, cmd);
+    yg_scale_fallback_lock(self);
+}
+
+static YGEdgeInsets yg_compactLegibleInsets(id self, SEL cmd) {
+    YGEdgeInsets ins = g_orig_compactLegible ? g_orig_compactLegible(self, cmd) : (YGEdgeInsets){0.0, 10.0, 0.0, 10.0};
+    double pad = g_d11_ios18 ? 4.5 : 5.0;
+    ins.left = pad;
+    ins.right = pad;
+    return ins;
+}
+
+static double yg_ccHeaderHeight(id self, SEL cmd) {
+    double h = g_orig_ccHeaderHeight ? g_orig_ccHeaderHeight(self, cmd) : 0.0;
+    if (h > 80.0) {
+        double nh = fmax(66.0, h - 28.0);
+        static BOOL logged_cch = NO;
+        if (!logged_cch) {
+            logged_cch = YES;
+            char buf[128];
+            snprintf(buf, sizeof(buf), "CC statusBar headerHeight %.1f -> %.1f", h, nh);
+            write_log(buf);
+        }
+        return nh;
+    }
+    return h;
+}
+
+static void yg_hpLayoutSubviews(id self, SEL cmd) {
+    if (g_orig_hpLayoutSubviews) g_orig_hpLayoutSubviews(self, cmd);
+    if (!self) return;
+    YGRect b = ((YGRect (*)(id, SEL))objc_msgSend)(self, sel_registerName("bounds"));
+    if (b.size.width > 450.0) return;
+    SEL editSel = sel_registerName("editButton");
+    SEL pwrSel = sel_registerName("powerButton");
+    SEL frameSel = sel_registerName("frame");
+    SEL setFrameSel = sel_registerName("setFrame:");
+    SEL hiddenSel = sel_registerName("isHidden");
+    SEL frontSel = sel_registerName("bringSubviewToFront:");
+    if ([self respondsToSelector:editSel]) {
+        id btn = ((id (*)(id, SEL))objc_msgSend)(self, editSel);
+        if (btn && !((BOOL (*)(id, SEL))objc_msgSend)(btn, hiddenSel)) {
+            YGRect f = ((YGRect (*)(id, SEL))objc_msgSend)(btn, frameSel);
+            if (f.origin.y > 14.0) f.origin.y = 10.0;
+            if (f.origin.x < 12.0) f.origin.x = 14.0;
+            ((void (*)(id, SEL, YGRect))objc_msgSend)(btn, setFrameSel, f);
+            ((void (*)(id, SEL, id))objc_msgSend)(self, frontSel, btn);
+        }
+    }
+    if ([self respondsToSelector:pwrSel]) {
+        id btn = ((id (*)(id, SEL))objc_msgSend)(self, pwrSel);
+        if (btn && !((BOOL (*)(id, SEL))objc_msgSend)(btn, hiddenSel)) {
+            YGRect f = ((YGRect (*)(id, SEL))objc_msgSend)(btn, frameSel);
+            if (f.origin.y > 14.0) f.origin.y = 10.0;
+            if (f.origin.x + f.size.width > b.size.width - 12.0) {
+                f.origin.x = b.size.width - 14.0 - f.size.width;
+            }
+            ((void (*)(id, SEL, YGRect))objc_msgSend)(btn, setFrameSel, f);
+            ((void (*)(id, SEL, id))objc_msgSend)(self, frontSel, btn);
+        }
+    }
+}
+
 static double yg_minCornerRadius(id self, SEL _cmd) {
     (void)self;
     (void)_cmd;
+    if (g_tight_di) return g_d11_ios18 ? 14.5 : 16.0;
     return 16.0;
 }
 
 static YGSize yg_compactSize(id self, SEL _cmd) {
     (void)self;
     (void)_cmd;
+    if (g_tight_di) return g_d11_ios18 ? YGSizeMake(78.0, 29.0) : YGSizeMake(84.0, 32.0);
     return YGSizeMake(96.0, 32.0);
 }
 
@@ -371,18 +658,39 @@ static void yg_sacvSetIDCR(id self, SEL _cmd, double r) {
     if (g_orig_sacvSetIDCR) g_orig_sacvSetIDCR(self, _cmd, r);
 }
 
+static BOOL yg_is_stui_fallback(Class c) {
+    if (!c) return YES;
+    if (g_stui_fallback && c == g_stui_fallback) return YES;
+    const char *n = class_getName(c);
+    return (n && strstr(n, "Fallback") != NULL);
+}
+
+static BOOL yg_is_ui_fallback(Class c) {
+    if (!c) return YES;
+    if (g_ui_fallback && c == g_ui_fallback) return YES;
+    const char *n = class_getName(c);
+    return (n && strstr(n, "Fallback") != NULL);
+}
+
 static Class yg_stuiVisualProviderClass(id self, SEL _cmd) {
     Class orig = g_orig_stuiVisualProviderClass ? g_orig_stuiVisualProviderClass(self, _cmd) : Nil;
-    if (g_force_stui_split && g_stui_dynamic_split && orig &&
-        (orig == g_stui_legacy_phone || orig == g_stui_phone)) {
+    if (g_force_stui_split && g_stui_dynamic_split &&
+        (orig == g_stui_legacy_phone || orig == g_stui_phone || yg_is_stui_fallback(orig))) {
         if (!g_logged_stui_vp) {
             g_logged_stui_vp = YES;
             char buf[160];
             snprintf(buf, sizeof(buf), "STUIStatusBar provider %s -> %s",
-                     class_getName(orig), class_getName(g_stui_dynamic_split));
+                     orig ? class_getName(orig) : "nil", class_getName(g_stui_dynamic_split));
             write_log(buf);
         }
         return g_stui_dynamic_split;
+    }
+    if (!g_force_stui_split && g_stui_legacy_phone && yg_is_stui_fallback(orig)) {
+        if (!g_logged_stui_vp) {
+            g_logged_stui_vp = YES;
+            write_log("STUIStatusBar provider Fallback -> LegacyPhone");
+        }
+        return g_stui_legacy_phone;
     }
     if (!g_logged_stui_vp && orig) {
         g_logged_stui_vp = YES;
@@ -395,16 +703,23 @@ static Class yg_stuiVisualProviderClass(id self, SEL _cmd) {
 
 static Class yg_stuiVpSubclass(id self, SEL _cmd, id screen, id info) {
     Class orig = g_orig_stuiVpSubclass ? g_orig_stuiVpSubclass(self, _cmd, screen, info) : Nil;
-    if (g_force_stui_split && g_stui_dynamic_split && orig &&
-        (orig == g_stui_legacy_phone || orig == g_stui_phone)) {
+    if (g_force_stui_split && g_stui_dynamic_split &&
+        (orig == g_stui_legacy_phone || orig == g_stui_phone || yg_is_stui_fallback(orig))) {
         if (!g_logged_stui_vp) {
             g_logged_stui_vp = YES;
             char buf[192];
             snprintf(buf, sizeof(buf), "STUI +vpSubclass %s -> %s",
-                     class_getName(orig), class_getName(g_stui_dynamic_split));
+                     orig ? class_getName(orig) : "nil", class_getName(g_stui_dynamic_split));
             write_log(buf);
         }
         return g_stui_dynamic_split;
+    }
+    if (!g_force_stui_split && g_stui_legacy_phone && yg_is_stui_fallback(orig)) {
+        if (!g_logged_stui_vp) {
+            g_logged_stui_vp = YES;
+            write_log("STUI +vpSubclass Fallback -> LegacyPhone");
+        }
+        return g_stui_legacy_phone;
     }
     if (!g_logged_stui_vp && orig) {
         g_logged_stui_vp = YES;
@@ -417,16 +732,23 @@ static Class yg_stuiVpSubclass(id self, SEL _cmd, id screen, id info) {
 
 static Class yg_uiVpSubclass(id self, SEL _cmd, id screen, id info) {
     Class orig = g_orig_uiVpSubclass ? g_orig_uiVpSubclass(self, _cmd, screen, info) : Nil;
-    if (g_force_stui_split && g_ui_dynamic_split && orig &&
-        (orig == g_ui_legacy_phone || orig == g_ui_phone)) {
+    if (g_force_stui_split && g_ui_dynamic_split &&
+        (orig == g_ui_legacy_phone || orig == g_ui_phone || yg_is_ui_fallback(orig))) {
         if (!g_logged_ui_vp) {
             g_logged_ui_vp = YES;
             char buf[192];
             snprintf(buf, sizeof(buf), "UI +vpSubclass %s -> %s",
-                     class_getName(orig), class_getName(g_ui_dynamic_split));
+                     orig ? class_getName(orig) : "nil", class_getName(g_ui_dynamic_split));
             write_log(buf);
         }
         return g_ui_dynamic_split;
+    }
+    if (!g_force_stui_split && g_ui_legacy_phone && yg_is_ui_fallback(orig)) {
+        if (!g_logged_ui_vp) {
+            g_logged_ui_vp = YES;
+            write_log("UI +vpSubclass Fallback -> LegacyPhone");
+        }
+        return g_ui_legacy_phone;
     }
     if (!g_logged_ui_vp && orig) {
         g_logged_ui_vp = YES;
@@ -442,25 +764,110 @@ typedef struct { double top; double leading; double bottom; double trailing; } Y
 static YGRect g_real_di_rect = {{0, 0}, {0, 0}};
 
 static double yg_di_top_y(void) {
+    if (g_tight_di) return g_d11_ios18 ? 7.5 : 9.0;
     if (g_di_subtype == 2556 || g_di_subtype == 2796) return 11.333333333333336;
     return 14.0;
 }
 
+static YGEdgeInsets yg_sensorEdges(id self, SEL cmd) {
+    YGEdgeInsets edges = g_orig_edges(self, cmd);
+    edges.top = yg_di_top_y();
+    return edges;
+}
+
 static YGRect yg_target_sensor_rect(double screenW) {
-    double w = g_compact_di ? 96.0 : 125.0;
-    double h = g_compact_di ? 32.0 : 36.67;
+    YGSize s = g_compact_di ? yg_compactSize(nil, NULL) : YGSizeMake(125.0, 36.67);
     double sw = (screenW > 200.0) ? screenW : g_screen_w;
-    return YGRectMake((sw - w) / 2.0, yg_di_top_y(), w, h);
+    return YGRectMake((sw - s.width) / 2.0, yg_di_top_y(), s.width, s.height);
 }
 
 static YGRect yg_stui_sensor_rect(double statusBarW) {
-    // status bar uses 360pt width on d111 ios 18
     double sw = (statusBarW >= 300.0 && statusBarW <= 500.0) ? statusBarW : g_screen_w;
-    double scale = (!g_d11_ios18 && is_ios18_or_newer() && sw >= 410.0) ? (414.0 / 360.0) : 1.0;
-    double w = (g_compact_di ? 96.0 : 125.0) * scale;
-    double h = (g_compact_di ? 32.0 : 36.67) * scale;
-    double y = yg_di_top_y() * scale;
-    return YGRectMake((sw - w) / 2.0, y, w, h);
+    double scale = (!g_d11_ios18 && g_ios18 && sw >= 410.0) ? (414.0 / 360.0) : 1.0;
+    YGRect r = yg_target_sensor_rect(sw);
+    double w = r.size.width * scale;
+    return YGRectMake((sw - w) / 2.0, r.origin.y * scale, w, r.size.height * scale);
+}
+
+static void (*g_orig_ccuiLayoutSubviews)(id, SEL) = NULL;
+
+typedef struct { NSUInteger column, row, width, height; } YGCCLayoutRect;
+
+@protocol YGCCView <NSObject>
+- (YGRect)bounds;
+- (YGRect)convertRect:(YGRect)rect fromView:(id)view;
+- (id)window;
+- (id<YGCCView>)c2AnimationContainerView;
+- (void)enumerateOverlayModuleViewsWithBlock:(void (^)(id<YGCCView>, YGCCLayoutRect))block;
+- (id<YGCCView>)delegate;
+- (id<YGCCView>)expandedStatusBar;
+- (NSInteger)orientation;
+- (BOOL)alignCompactAndExpandedStatusBars;
+- (void)layoutIfNeeded;
+- (YGRect)frameForPartWithIdentifier:(NSString *)part;
+- (YGPoint)offsetForPartWithIdentifier:(NSString *)part;
+- (void)setOffset:(YGPoint)offset forPartWithIdentifier:(NSString *)part;
+@end
+
+static void yg_ccuiLayoutSubviews(id<YGCCView> self, SEL cmd) {
+    g_orig_ccuiLayoutSubviews(self, cmd);
+    if ([self orientation] != 1 || [self alignCompactAndExpandedStatusBars]) return;
+    id<YGCCView> bar = [self expandedStatusBar], owner = [self delegate];
+    if (![bar respondsToSelector:@selector(frameForPartWithIdentifier:)] ||
+        ![bar respondsToSelector:@selector(offsetForPartWithIdentifier:)] ||
+        ![bar respondsToSelector:@selector(setOffset:forPartWithIdentifier:)]) return;
+
+    NSString *lead = @"leadingPartIdentifier", *trail = @"trailingPartIdentifier";
+    [bar layoutIfNeeded];
+    YGRect l = [bar frameForPartWithIdentifier:@"fittingLeadingPartIdentifier"];
+    YGRect r = [bar frameForPartWithIdentifier:@"fittingTrailingPartIdentifier"];
+    if (l.origin.x > r.origin.x) {
+        YGRect tmp = l; l = r; r = tmp;
+        NSString *part = lead; lead = trail; trail = part;
+    }
+
+    YGSize size = [bar bounds].size;
+    __block double left = INFINITY, right = -INFINITY, top = INFINITY;
+    BOOL measured = l.size.width > 0 && r.size.width > 0 && l.size.height > 0 && r.size.height > 0;
+    if (measured && [owner respondsToSelector:@selector(enumerateOverlayModuleViewsWithBlock:)]) {
+        [owner enumerateOverlayModuleViewsWithBlock:^(id<YGCCView> module, YGCCLayoutRect slot) {
+            (void)slot;
+            if (![module respondsToSelector:@selector(c2AnimationContainerView)]) return;
+            id<YGCCView> tile = [module c2AnimationContainerView];
+            if (!tile || [tile window] != [bar window]) return;
+            YGRect f = [bar convertRect:[tile bounds] fromView:tile];
+            double x = f.origin.x, end = x + f.size.width;
+            if (!(f.size.width > 0 && f.size.height > 0 && end > 0 && x < size.width)) return;
+            if (f.origin.y < 0 || f.origin.y > 3 * size.height) return;
+            left = fmin(left, x);
+            right = fmax(right, end);
+            top = fmin(top, f.origin.y);
+        }];
+    }
+
+    double dy = 17.0 - (yg_stui_sensor_rect(size.width).size.height - 5.0 / 3.0);
+    double dxL = 0, dxR = 0;
+    if (isfinite(top)) {
+        YGPoint a = [bar offsetForPartWithIdentifier:lead];
+        YGPoint b = [bar offsetForPartWithIdentifier:trail];
+        double bottom = fmax(l.origin.y + l.size.height - a.y, r.origin.y + r.size.height - b.y);
+        if (isfinite(bottom)) dy = top - 12.0 - bottom;
+        double xL = left - (l.origin.x - a.x);
+        double xR = right - (r.origin.x + r.size.width - b.x);
+        if (fabs(xL) < size.width / 8) dxL = xL;
+        if (fabs(xR) < size.width / 8) dxR = xR;
+        static BOOL logged;
+        if (!logged) {
+            logged = YES;
+            char buf[200];
+            snprintf(buf, sizeof(buf), "CC expanded edges %.2f..%.2f gap %.2f, tiles %.2f..%.2f, offsets %.2f/%.2f y %.2f",
+                     l.origin.x, r.origin.x + r.size.width, top - fmax(l.origin.y + l.size.height, r.origin.y + r.size.height),
+                     left, right, dxL, dxR, dy);
+            write_log(buf);
+        }
+    }
+    [bar setOffset:(YGPoint){dxL, dy} forPartWithIdentifier:lead];
+    [bar setOffset:(YGPoint){dxR, dy} forPartWithIdentifier:trail];
 }
 
 static void yg_prime_stui_dynamic_split_ivars(id vp, double widthHint) {
@@ -638,6 +1045,11 @@ static void yg_syncIdlePill(id self) {
 
 static void yg_savcLayout(id self, SEL _cmd) {
     if (g_orig_savcViewWillLayout) g_orig_savcViewWillLayout(self, _cmd);
+    static BOOL seen;
+    if (!seen) {
+        seen = YES;
+        write_log("DI: aperture VC reached layout");
+    }
     yg_syncIdlePill(self);
 }
 
@@ -654,23 +1066,21 @@ static void yg_primaryFrameChanged(id self, SEL _cmd, id container, YGRect frame
 static YGSize yg_dsSensorAreaSize(id self, SEL _cmd) {
     (void)self;
     (void)_cmd;
-    return g_compact_di ? YGSizeMake(96.0, 32.0) : YGSizeMake(125.0, 36.67);
+    return yg_target_sensor_rect(g_screen_w).size;
 }
 
 static YGRect yg_dsSensorAreaRect(id self, SEL _cmd) {
     YGRect orig = g_orig_sensorAreaRect ? g_orig_sensorAreaRect(self, _cmd) : YGRectMake(0, 0, 0, 0);
-    double w = g_compact_di ? 96.0 : 125.0;
-    double h = g_compact_di ? 32.0 : 36.67;
-    double x = (g_screen_w - w) / 2.0;
-    double y = 11.33;
+    YGRect r = yg_target_sensor_rect(g_screen_w);
     if (!g_logged_sensor_rect) {
         g_logged_sensor_rect = YES;
         char buf[192];
         snprintf(buf, sizeof(buf), "ds sensorAreaRect orig=(%.1f,%.1f,%.1f,%.1f) -> (%.1f,%.2f,%.1f,%.2f)",
-                 orig.origin.x, orig.origin.y, orig.size.width, orig.size.height, x, y, w, h);
+                 orig.origin.x, orig.origin.y, orig.size.width, orig.size.height,
+                 r.origin.x, r.origin.y, r.size.width, r.size.height);
         write_log(buf);
     }
-    return YGRectMake(x, y, w, h);
+    return r;
 }
 
 static double yg_dsTargetWidth(id self, SEL _cmd) {
@@ -679,10 +1089,10 @@ static double yg_dsTargetWidth(id self, SEL _cmd) {
     return g_screen_w;
 }
 
-static double yg_dsTrailingScale(id self, SEL _cmd, double width, BOOL privacy) {
-    double orig = g_orig_trailingScale ? g_orig_trailingScale(self, _cmd, width, privacy) : 1.0;
-    double scaled = orig * 1.15;
-    return scaled > 1.15 ? 1.15 : scaled;
+static double yg_cellSize(id self, SEL cmd, NSInteger type, double size, double *baseline) {
+    double points = g_orig_cellSize(self, cmd, type, size, baseline);
+    // UIKitCore 20H392: 6 is LTE. Keep the provider's baseline and smaller fonts.
+    return type == 6 ? fmin(points, 12.0) : points;
 }
 
 static double yg_dsItemSpacing(id self, SEL _cmd) {
@@ -716,8 +1126,10 @@ static YGEdgeInsets yg_portraitInsets(id self, SEL _cmd) {
                                        : (g_ios18 ? (g_compact_di ? 52.0 : 56.0)
                                                   : (g_compact_di ? 50.0 : 56.0));
         if (cols == 4 && (rows == 6 || rows == 5) && ins.top > 0.0 && ins.top < targetTop) {
-            ins.top = targetTop;
             if (ins.bottom > 125.0) ins.bottom = 122.0;
+            // Translate the grid without increasing the vertical cell pitch.
+            ins.top = g_tight_di ? (g_d11_ios18 ? 46.0 : 50.0) : targetTop;
+            ins.bottom += targetTop - ins.top;
             if (!g_logged_portrait_insets) {
                 g_logged_portrait_insets = YES;
                 char buf[160];
@@ -752,6 +1164,47 @@ static void yg_setFlipbookDisabled(id self, SEL _cmd, BOOL disabled) {
     if (g_orig_setFlipbookDisabled) g_orig_setFlipbookDisabled(self, _cmd, YES);
 }
 
+static NSInteger yg_bsHomeButtonType(id self, SEL _cmd) {
+    (void)self;
+    (void)_cmd;
+    return 2;
+}
+
+static id yg_homeBtnInit4(id self, SEL _cmd, id ss, NSInteger t, id act, id cfg) {
+    (void)t;
+    return g_orig_homeBtnInit4 ? g_orig_homeBtnInit4(self, _cmd, ss, g_real_home_button_type, act, cfg) : self;
+}
+
+static id yg_homeBtnInit2(id self, SEL _cmd, id ss, NSInteger t) {
+    (void)t;
+    return g_orig_homeBtnInit2 ? g_orig_homeBtnInit2(self, _cmd, ss, g_real_home_button_type) : self;
+}
+
+static id yg_homeBtnActionsInit(id self, SEL _cmd, NSInteger t) {
+    (void)t;
+    return g_orig_homeBtnActionsInit ? g_orig_homeBtnActionsInit(self, _cmd, g_real_home_button_type) : self;
+}
+
+static id yg_lockBtnInit8(id self, SEL _cmd, id ss, id sd, id prox, id hb, id vb, id act, NSInteger t, BOOL cg) {
+    (void)t;
+    return g_orig_lockBtnInit8 ? g_orig_lockBtnInit8(self, _cmd, ss, sd, prox, hb, vb, act, g_real_home_button_type, cg) : self;
+}
+
+static id yg_lockBtnInit6(id self, SEL _cmd, id ss, id sd, id prox, id hb, id vb, NSInteger t) {
+    (void)t;
+    return g_orig_lockBtnInit6 ? g_orig_lockBtnInit6(self, _cmd, ss, sd, prox, hb, vb, g_real_home_button_type) : self;
+}
+
+static id yg_lockBtnActionsInit(id self, SEL _cmd, NSInteger t, id prox) {
+    (void)t;
+    return g_orig_lockBtnActionsInit ? g_orig_lockBtnActionsInit(self, _cmd, g_real_home_button_type, prox) : self;
+}
+
+static id yg_volBtnInit3(id self, SEL _cmd, id ss, id sd, NSInteger t) {
+    (void)t;
+    return g_orig_volBtnInit3 ? g_orig_volBtnInit3(self, _cmd, ss, sd, g_real_home_button_type) : self;
+}
+
 __attribute__((constructor))
 static void yigitzra1n_sb_init(void) {
     @autoreleasepool {
@@ -760,12 +1213,14 @@ static void yigitzra1n_sb_init(void) {
 
         if (strncmp(hw, "D11", 3) == 0) {
             if (dlopen("/System/Library/PrivateFrameworks/ControlCenterUIKit.framework/ControlCenterUIKit", RTLD_NOW | RTLD_GLOBAL)) {
-                const double grid[2]   = { 70.0, 46.0 / 3.0 };
+                const double grid[2]   = { 65.0, 12.0 };
                 const double bounds[4] = { 0.0, 0.0, 389.0, 736.0 };
+                const double side[1]   = { 55.0 };
                 BOOL ok1 = yg_prime_cc_doubles("CCUIPortraitMainListGridGeometryInfo", grid, 2);
                 BOOL ok2 = yg_prime_cc_doubles("CCUIReferenceScreenBounds", bounds, 4);
-                write_log((ok1 && ok2)
-                    ? "primed 414pt 4-col ControlCenterUIKit geometry"
+                BOOL ok3 = yg_prime_cc_doubles("CCUIPortraitGridLayoutSideMargin", side, 1);
+                write_log((ok1 && ok2 && ok3)
+                    ? "primed 4-col centered ControlCenterUIKit geometry (65/12, side=55)"
                     : "skipped 4-col ControlCenterUIKit geometry (symbol/pattern mismatch)");
             }
         }
@@ -798,6 +1253,7 @@ static void yigitzra1n_sb_init(void) {
         }
 
         BOOL ios18 = is_ios18_or_newer();
+        g_ios18 = ios18;
         BOOL mgDi = read_mg_has_dynamic_island();
         BOOL diPref = (prefs[@"dynamic_island_enabled"] != nil) ? [prefs[@"dynamic_island_enabled"] boolValue] : mgDi;
         BOOL diActive = mgDi && diPref;
@@ -807,12 +1263,115 @@ static void yigitzra1n_sb_init(void) {
         BOOL homeSafeArea = diActive && [prefs[@"home_safe_area"] boolValue];
         NSString *sbStyle = (diActive && [prefs[@"status_bar_style"] isKindOfClass:[NSString class]]) ? prefs[@"status_bar_style"] : @"";
         BOOL aodLcdFix = [prefs[@"aod_lcd_fix"] boolValue];
+        BOOL xGestures = [prefs[@"x_gestures"] boolValue];
         g_compact_di = compactDi;
-        g_ios18 = ios18;
         g_d11_ios18 = ios18 && (strncmp(hw, "D11", 3) == 0);
+        BOOL n71 = !ios18 && strncmp(hw, "N71", 3) == 0;
+        if (g_d11_ios18) g_screen_w = 360.0;
+        BOOL a10 = ios18 && (g_d11_ios18 || strncmp(hw, "D10", 3) == 0);
+        g_tight_di = compactDi && (n71 || a10);
 
-        if (!fixCorners && !compactDi && !homeSafeArea && sbStyle.length == 0 && !aodLcdFix && !(ios18 && diActive)) {
+        BOOL n71Island = n71 && diActive && g_di_subtype == 2556;
+        if (!fixCorners && !compactDi && !homeSafeArea && sbStyle.length == 0 && !aodLcdFix &&
+            !xGestures && !(ios18 && diActive) && !n71Island) {
             return;
+        }
+
+        if (xGestures) {
+            g_real_home_button_type = (strncmp(hw, "D1", 2) == 0) ? 1 : 0;
+            dlopen("/System/Library/PrivateFrameworks/BaseBoard.framework/BaseBoard", RTLD_LAZY);
+            Class bsPlat = objc_getClass("BSPlatform");
+            if (bsPlat) {
+                SEL shSel = sel_registerName("sharedInstance");
+                SEL hbSel = sel_registerName("homeButtonType");
+                if ([bsPlat respondsToSelector:shSel]) {
+                    id inst = ((id (*)(id, SEL))objc_msgSend)(bsPlat, shSel);
+                    if (inst && [inst respondsToSelector:hbSel]) {
+                        NSInteger curType = ((NSInteger (*)(id, SEL))objc_msgSend)(inst, hbSel);
+                        if (curType == 0 || curType == 1) {
+                            g_real_home_button_type = curType;
+                        }
+                    }
+                }
+                if (install_local_method(bsPlat, "homeButtonType", "q", 2,
+                                         (IMP)yg_bsHomeButtonType, (IMP *)&g_orig_bsHomeButtonType)) {
+                    dlopen("/System/Library/PrivateFrameworks/SpringBoard.framework/SpringBoard", RTLD_LAZY);
+                    dlopen("/System/Library/PrivateFrameworks/SpringBoardHome.framework/SpringBoardHome", RTLD_LAZY);
+                    dlopen("/System/Library/PrivateFrameworks/CoverSheet.framework/CoverSheet", RTLD_LAZY);
+                    if (a10 || n71 || g_screen_w == 414.0) {
+                        Class grid = objc_getClass("SBHDefaultIconListLayoutProvider");
+                        if (!grid || !install_local_method(object_getClass(grid), "currentDeviceScreenType", "Q", 2,
+                                                  (IMP)yg_gridType, (IMP *)&g_orig_gridType))
+                            write_log("DI: Home grid override unavailable");
+                    }
+                    install_local_method(objc_getClass("CSQuickActionsView"), "layoutSubviews", "v", 2,
+                                         (IMP)yg_qaLayoutSubviews, (IMP *)&g_orig_qaLayout);
+                    if (a10) {
+                        dlopen("/System/Library/PrivateFrameworks/ControlCenterUI.framework/ControlCenterUI", RTLD_LAZY);
+                        install_local_method(objc_getClass("CCUIOverlayStatusBarPresentationProvider"), "_effectiveHeaderViewHeight", "d", 2,
+                                             (IMP)yg_ccHeaderHeight, (IMP *)&g_orig_ccHeaderHeight);
+                        install_local_method(objc_getClass("CCUIHeaderPocketView"), "layoutSubviews", "v", 2,
+                                             (IMP)yg_hpLayoutSubviews, (IMP *)&g_orig_hpLayoutSubviews);
+                    }
+                    Class hbCls = objc_getClass("SBHomeHardwareButton");
+                    if (hbCls) {
+                        install_local_method(hbCls, "initWithScreenshotGestureRecognizer:homeButtonType:buttonActions:gestureRecognizerConfiguration:", "@", 6,
+                                             (IMP)yg_homeBtnInit4, (IMP *)&g_orig_homeBtnInit4);
+                        install_local_method(hbCls, "initWithScreenshotGestureRecognizer:homeButtonType:", "@", 4,
+                                             (IMP)yg_homeBtnInit2, (IMP *)&g_orig_homeBtnInit2);
+                    }
+                    Class hbaCls = objc_getClass("SBHomeHardwareButtonActions");
+                    if (hbaCls) {
+                        install_local_method(hbaCls, "initWitHomeButtonType:", "@", 3,
+                                             (IMP)yg_homeBtnActionsInit, (IMP *)&g_orig_homeBtnActionsInit);
+                    }
+                    Class lbCls = objc_getClass("SBLockHardwareButton");
+                    if (lbCls) {
+                        install_local_method(lbCls, "initWithScreenshotGestureRecognizer:shutdownGestureRecognizer:proximitySensorManager:homeHardwareButton:volumeHardwareButton:buttonActions:homeButtonType:createGestures:", "@", 10,
+                                             (IMP)yg_lockBtnInit8, (IMP *)&g_orig_lockBtnInit8);
+                        install_local_method(lbCls, "initWithScreenshotGestureRecognizer:shutdownGestureRecognizer:proximitySensorManager:homeHardwareButton:volumeHardwareButton:homeButtonType:", "@", 8,
+                                             (IMP)yg_lockBtnInit6, (IMP *)&g_orig_lockBtnInit6);
+                    }
+                    Class lbaCls = objc_getClass("SBLockHardwareButtonActions");
+                    if (lbaCls) {
+                        install_local_method(lbaCls, "initWithHomeButtonType:proximitySensorManager:", "@", 4,
+                                             (IMP)yg_lockBtnActionsInit, (IMP *)&g_orig_lockBtnActionsInit);
+                    }
+                    Class vbCls = objc_getClass("SBVolumeHardwareButton");
+                    if (vbCls) {
+                        install_local_method(vbCls, "initWithScreenshotGestureRecognizer:shutdownGestureRecognizer:homeButtonType:", "@", 5,
+                                             (IMP)yg_volBtnInit3, (IMP *)&g_orig_volBtnInit3);
+                    }
+                    char buf[128];
+                    snprintf(buf, sizeof(buf), "hooked X Gestures (BSPlatform homeButtonType -> 2, hw=%ld)",
+                             (long)g_real_home_button_type);
+                    write_log(buf);
+                }
+            }
+        }
+
+        if (n71Island) {
+            dlopen("/System/Library/PrivateFrameworks/SpringBoard.framework/SpringBoard", RTLD_LAZY);
+            install_local_method(objc_getClass("SBPowerAlertElement"), "_trailingViewWidth", "d", 2,
+                                 (IMP)yg_powerWidth, (IMP *)&g_orig_powerWidth);
+        }
+
+        if (diActive) {
+            dlopen("/System/Library/PrivateFrameworks/SpringBoardUIServices.framework/SpringBoardUIServices", RTLD_LAZY);
+            Class plv = objc_getClass("SBUIProudLockIconView");
+            if (plv) {
+                install_local_method(plv, "fileNameForCurrentDevice", "@", 2,
+                                     (IMP)yg_lockName, (IMP *)&g_orig_lockName);
+                install_local_method(plv, "layoutSubviews", "v", 2,
+                                     (IMP)yg_lockViewLayout, (IMP *)&g_orig_lockViewLayout);
+            }
+            Class plcv = objc_getClass("SBUIProudLockIconContentView");
+            if (plcv) {
+                install_local_method(plcv, "_fileNameForCurrentDevice", "@", 2,
+                                     (IMP)yg_lockContentName, (IMP *)&g_orig_lockContentName);
+                install_local_method(plcv, "layoutSubviews", "v", 2,
+                                     (IMP)yg_lockContentLayout, (IMP *)&g_orig_lockContentLayout);
+            }
         }
 
         if (fixCorners || compactDi) {
@@ -868,7 +1427,12 @@ static void yigitzra1n_sb_init(void) {
                         g_orig_minCornerRadius = (double (*)(id, SEL))method_getImplementation(mr);
                         method_setImplementation(mr, (IMP)yg_minCornerRadius);
                     }
-                    write_log("hooked compact_di -> 96x32 r=16");
+                    if (g_tight_di) {
+                        install_local_method(lm, "minimumScreenEdgeInsets", "{NSDirectionalEdgeInsets=", 2,
+                                             (IMP)yg_sensorEdges, (IMP *)&g_orig_edges);
+                        install_local_method(lm, "compactLegibleAreaInsets", "{NSDirectionalEdgeInsets=", 2,
+                                             (IMP)yg_compactLegibleInsets, (IMP *)&g_orig_compactLegible);
+                    }
                 }
             }
         }
@@ -892,7 +1456,7 @@ static void yigitzra1n_sb_init(void) {
             dlopen("/System/Library/PrivateFrameworks/SpringBoard.framework/SpringBoard", RTLD_LAZY);
             Class savc = objc_getClass("SBSystemApertureViewController");
             if (savc) {
-                const char *layoutSel = g_ios18 ? "viewDidLayoutSubviews" : "viewWillLayoutSubviews";
+                const char *layoutSel = "viewWillLayoutSubviews";
                 if (install_local_method(savc, layoutSel, "v", 2,
                                          (IMP)yg_savcLayout, (IMP *)&g_orig_savcViewWillLayout)) {
                     if (g_ios18) {
@@ -904,16 +1468,18 @@ static void yigitzra1n_sb_init(void) {
             }
         }
 
-        if (ios18 && [sbStyle isEqualToString:@"dynamic_split"]) {
+        if (ios18 && ([sbStyle isEqualToString:@"dynamic_split"] || xGestures)) {
+            BOOL wantSplit = [sbStyle isEqualToString:@"dynamic_split"];
             dlopen("/System/Library/PrivateFrameworks/SystemStatusUI.framework/SystemStatusUI", RTLD_LAZY);
             g_stui_legacy_phone = objc_getClass("STUIStatusBarVisualProvider_LegacyPhone");
             g_stui_phone = objc_getClass("STUIStatusBarVisualProvider_Phone");
+            g_stui_fallback = objc_getClass("STUIStatusBarVisualProvider_Fallback");
             Class dsBase = objc_getClass("STUIStatusBarVisualProvider_DynamicSplit");
             Class dsMed = objc_getClass("STUIStatusBarVisualProvider_DynamicSplitMedium");
             g_stui_dynamic_split = dsMed ? dsMed : dsBase;
             Class stBar = objc_getClass("STUIStatusBar");
-            if (g_stui_dynamic_split && g_stui_phone) {
-                g_force_stui_split = YES;
+            if (g_stui_phone && (wantSplit ? (g_stui_dynamic_split != Nil) : (g_stui_legacy_phone != Nil))) {
+                g_force_stui_split = wantSplit;
                 if (stBar) {
                     install_local_method(stBar, "_visualProviderClass", "#", 2,
                                          (IMP)yg_stuiVisualProviderClass, (IMP *)&g_orig_stuiVisualProviderClass);
@@ -924,7 +1490,7 @@ static void yigitzra1n_sb_init(void) {
                     g_orig_stuiVpSubclass = (Class (*)(id, SEL, id, id))method_getImplementation(cm);
                     class_replaceMethod(object_getClass(g_stui_phone), vpSel, (IMP)yg_stuiVpSubclass, method_getTypeEncoding(cm));
                 }
-                if (dsBase) {
+                if (wantSplit && dsBase) {
                     install_local_method(dsBase, "setupInContainerView:", "@", 3,
                                          (IMP)yg_stuiSetupInContainer, (IMP *)&g_orig_stuiSetupInContainer);
                     if (!g_ios18) {
@@ -940,15 +1506,44 @@ static void yigitzra1n_sb_init(void) {
                 dlopen("/System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore", RTLD_LAZY);
                 g_ui_legacy_phone = objc_getClass("_UIStatusBarVisualProvider_LegacyPhone");
                 g_ui_phone = objc_getClass("_UIStatusBarVisualProvider_Phone");
+                g_ui_fallback = objc_getClass("_UIStatusBarVisualProvider_Fallback");
                 g_ui_dynamic_split = objc_getClass("_UIStatusBarVisualProvider_DynamicSplit");
-                if (g_ui_dynamic_split && g_ui_phone) {
+                if (g_ui_phone && (wantSplit ? (g_ui_dynamic_split != Nil) : (g_ui_legacy_phone != Nil))) {
                     Method ucm = class_getClassMethod(g_ui_phone, vpSel);
                     if (ucm && method_getImplementation(ucm) != (IMP)yg_uiVpSubclass) {
                         g_orig_uiVpSubclass = (Class (*)(id, SEL, id, id))method_getImplementation(ucm);
                         class_replaceMethod(object_getClass(g_ui_phone), vpSel, (IMP)yg_uiVpSubclass, method_getTypeEncoding(ucm));
                     }
                 }
-                write_log("hooked STUIStatusBar -> DynamicSplit (iOS 18)");
+                if (wantSplit && (g_di_subtype == 2556 || g_di_subtype == 2796 || g_di_subtype == 2622 || g_di_subtype == 2868) &&
+                    (strncmp(hw, "D11", 3) == 0 || strncmp(hw, "D10", 3) == 0)) {
+                    dlopen("/System/Library/PrivateFrameworks/ControlCenterUI.framework/ControlCenterUI", RTLD_LAZY);
+                    Class cc = objc_getClass("CCUIStatusBar");
+                    if (cc && class_getInstanceMethod(cc, @selector(expandedStatusBar)) &&
+                        class_getInstanceMethod(cc, @selector(alignCompactAndExpandedStatusBars)) &&
+                        install_local_method(cc, "layoutSubviews", "v", 2,
+                                             (IMP)yg_ccuiLayoutSubviews, (IMP *)&g_orig_ccuiLayoutSubviews)) {
+                        write_log("hooked CCUIStatusBar expanded slide-up layout");
+                    }
+                }
+                write_log(wantSplit ? "hooked STUIStatusBar -> DynamicSplit (iOS 18)" : "hooked STUIStatusBar Fallback -> LegacyPhone (iOS 18)");
+            }
+        }
+
+        if (!ios18 && xGestures && ![sbStyle isEqualToString:@"dynamic_split"]) {
+            dlopen("/System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore", RTLD_LAZY);
+            g_ui_legacy_phone = objc_getClass("_UIStatusBarVisualProvider_LegacyPhone");
+            g_ui_phone = objc_getClass("_UIStatusBarVisualProvider_Phone");
+            g_ui_fallback = objc_getClass("_UIStatusBarVisualProvider_Fallback");
+            g_force_stui_split = NO;
+            if (g_ui_phone && g_ui_legacy_phone) {
+                SEL vpSel = sel_registerName("visualProviderSubclassForScreen:visualProviderInfo:");
+                Method ucm = class_getClassMethod(g_ui_phone, vpSel);
+                if (ucm && method_getImplementation(ucm) != (IMP)yg_uiVpSubclass) {
+                    g_orig_uiVpSubclass = (Class (*)(id, SEL, id, id))method_getImplementation(ucm);
+                    class_replaceMethod(object_getClass(g_ui_phone), vpSel, (IMP)yg_uiVpSubclass, method_getTypeEncoding(ucm));
+                    write_log("hooked UIStatusBar Fallback -> LegacyPhone (iOS 16)");
+                }
             }
         }
 
@@ -990,10 +1585,19 @@ static void yigitzra1n_sb_init(void) {
                 if (ssm) method_setImplementation(ssm, (IMP)yg_dsSensorAreaSize);
                 Method twm = class_getInstanceMethod(targetCls, sel_registerName("effectiveTargetDisplayWidth"));
                 if (twm) method_setImplementation(twm, (IMP)yg_dsTargetWidth);
-                Method tsm = class_getInstanceMethod(targetCls, sel_registerName("trailingScaleForWidth:includingPrivacyIndicator:"));
-                if (tsm) {
-                    g_orig_trailingScale = (double (*)(id, SEL, double, BOOL))method_getImplementation(tsm);
-                    method_setImplementation(tsm, (IMP)yg_dsTrailingScale);
+                if (n71) {
+                    install_local_method(targetCls, "condensedPointSizeForCellularType:defaultPointSize:baselineOffset:",
+                                         "d", 5, (IMP)yg_cellSize, (IMP *)&g_orig_cellSize);
+                    install_local_method(targetCls, "normalIconScale",
+                                         "d", 2, (IMP)yg_dsNormalIconScale, (IMP *)&g_orig_dsNormalIconScale);
+                    install_local_method(targetCls, "styleAttributesForStyle:",
+                                         "@", 3, (IMP)yg_dsStyleAttrs, (IMP *)&g_orig_dsStyleAttrs);
+                    install_local_method(targetCls, "trailingScaleForWidth:includingPrivacyIndicator:",
+                                         "d", 4, (IMP)yg_dsFixedScale1, (IMP *)&g_orig_dsTrailingScaleFixed);
+                    install_local_method(targetCls, "leadingScaleForWidth:",
+                                         "d", 3, (IMP)yg_dsFixedLeading1, (IMP *)&g_orig_dsLeadingScaleFixed);
+                    install_local_method(targetCls, "updateDisplayItem:toScale:",
+                                         "v", 4, (IMP)yg_dsUpdateItemScale, (IMP *)&g_orig_dsUpdateItemScale);
                 }
                 Method ism = class_getInstanceMethod(targetCls, sel_registerName("itemSpacing"));
                 if (ism) method_setImplementation(ism, (IMP)yg_dsItemSpacing);

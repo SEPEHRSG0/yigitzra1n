@@ -866,9 +866,10 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                     fix_recovery_autoboot()
                     time.sleep(1.5)
                 if attempt_reason == "post_llb_recovery_bnch_mismatch":
+                    tgt_id = "d101_ios18" if board == "d101ap" else "d111_ios18"
                     raise RuntimeError(
                         f"Stale A10 LLB bundle detected (nonce mismatch; quarantined as *.stale). "
-                        f"Re-run 'yigitzra1n prepare --target {board}' or retry boot to regenerate LLB."
+                        f"Re-run 'yigitzra1n prepare --target {tgt_id}' or retry boot to regenerate LLB."
                     )
             else:
                 p1_ctx = f", p1_rc={p1_rc}, p1_tail={p1_tail!r}" if (p1_rc is not None or p1_tail) else ""

@@ -105,12 +105,29 @@ resolve_or_fetch_ipsw() {
   local default_name="$3"
   local url="$4"
 
+  local dst="$IPSW_DIR/$default_name"
+  local part="${dst}.part"
+
   local found=""
   found="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$glob_pat" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
   if [[ -n "$found" ]]; then
-    verify_local_ipsw "$found" "$label"
-    echo "[+] Found local $label IPSW: $found"
-    return 0
+    local vrc=0
+    python3 "$ROOT_DIR/scripts/verify_ipsw.py" "$found" "$label IPSW" || vrc=$?
+    if [[ "$vrc" -eq 0 ]]; then
+      echo "[+] Found local $label IPSW: $found"
+      return 0
+    fi
+    if [[ "$vrc" -eq 22 && "$SKIP_DOWNLOAD" -eq 0 && ! -L "$found" ]]; then
+      echo "[!] Existing $label IPSW is incomplete or corrupted; attempting resume/re-download..." >&2
+      rm -f "$part"
+      mv "$found" "$part"
+    else
+      local reason="invalid_ipsw_zip"
+      [[ "$vrc" -eq 21 ]] && reason="invalid_ipsw_alias"
+      telemetry_send "install_fail" "${TELEMETRY_CMD:-prepare}" "$FETCH_STEP" "01_fetch_assets.sh" "$LINENO" "$vrc" "$reason" "$label IPSW invalid: $found"
+      telemetry_mark_reported
+      exit 1
+    fi
   fi
 
   if [[ "$SKIP_DOWNLOAD" -eq 1 ]]; then
@@ -119,14 +136,17 @@ resolve_or_fetch_ipsw() {
     exit 1
   fi
 
-  local dst="$IPSW_DIR/$default_name"
-  local part="${dst}.part"
   echo "[*] Downloading $label IPSW from Apple CDN..."
   echo "    URL : $url"
   echo "    Dest: $dst"
   fetch_with_resume "$url" "$part" "$label IPSW"
+  if ! python3 "$ROOT_DIR/scripts/verify_ipsw.py" "$part" "$label IPSW" >/dev/null 2>&1; then
+    echo "[!] Downloaded $label IPSW failed ZIP verification — deleting partial file and re-downloading from scratch..." >&2
+    rm -f "$part"
+    fetch_with_resume "$url" "$part" "$label IPSW"
+    verify_local_ipsw "$part" "$label"
+  fi
   mv "$part" "$dst"
-  verify_local_ipsw "$dst" "$label"
   echo "[+] Downloaded $label IPSW: $dst"
 }
 

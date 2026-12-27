@@ -237,6 +237,8 @@ def main() -> None:
                 "-framework", "UIKit",
                 "-framework", "Foundation",
                 "-framework", "UniformTypeIdentifiers",
+                "-framework", "UserNotifications",
+                "-framework", "PhotosUI",
                 *swift_files,
                 "-o", str(app_bin),
             ],

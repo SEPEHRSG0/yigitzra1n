@@ -486,6 +486,11 @@ def extract_dylib(
 ) -> None:
     base = ip8.imgs[dp]
     hdr_probe = ip8.rvm(base, 65536)
+    if len(hdr_probe) < 32:
+        raise RuntimeError(
+            f"Incomplete iPhone 8 dyld_shared_cache while reading {dp} "
+            f"(got {len(hdr_probe)} bytes at 0x{base:x}). Re-run 'yigitzra1n prepare' to rebuild cache."
+        )
     magic, cputype, cpusub, filetype, ncmds, sizeofcmds, hdr_flags, _ = struct.unpack_from("<8I", hdr_probe, 0)
     assert magic == 0xFEEDFACF
 

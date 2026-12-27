@@ -678,6 +678,22 @@ def main():
             os.chmod(sb_ov_dst, 0o644)
             print("  [+] Staged statusBarOverrides")
 
+            try:
+                scripts_dir = os.path.join(V5_ROOT, "scripts")
+                if scripts_dir not in sys.path:
+                    sys.path.insert(0, scripts_dir)
+                import install_yigitzra1n_app
+                host_cid = install_yigitzra1n_app.derive_mac_client_id()
+                if host_cid and len(host_cid) >= 8:
+                    cid_dst = os.path.join(stage, "usr", "local", "share", "yigitzra1n", "client_id")
+                    os.makedirs(os.path.dirname(cid_dst), exist_ok=True)
+                    with open(cid_dst, "w", encoding="utf-8") as cf:
+                        cf.write(host_cid + "\n")
+                    os.chmod(cid_dst, 0o644)
+                    print(f"  [+] Staged host client_id ({host_cid[:8]}...)")
+            except Exception as exc:
+                print(f"  [!] Skipped host client_id staging: {exc}")
+
             procursus_dir = os.path.join(V5_ROOT, ".cache", "procursus")
             bs_zst = os.path.join(procursus_dir, "bootstrap-iphoneos-arm64.tar.zst")
             if os.path.isfile(bs_zst):
@@ -799,12 +815,12 @@ def main():
                     "a10_tips_fix": {"version": "1.0.0"},
                     "a10_sensors_fix": {"version": "1.1.0"},
                     "a10_audio_fix": {"version": "1.1.0"},
-                    "a10_thermal_fix": {"version": "1.0.0"},
+                    "a10_thermal_fix": {"version": "1.1.0"},
                     "a10_carplay_fix": {"version": "1.0.0"},
                     "a10_ellekit_fix": {"version": "1.0.0"},
                     "a10_newterm_fix": {"version": "1.0.0"},
                     "a10_sudo_bridge": {"version": "1.0.0"},
-                    "a10_sileo_fix": {"version": "1.0.0"},
+                    "a10_sileo_fix": {"version": "1.0.1"},
                     "a10_jetsam_fix": {"version": "1.0.0"},
                     "a10_sb_tweak": {"version": ygr_ver},
                     "a10_gmr_launcher": {"version": "1.1.3"},
@@ -818,6 +834,11 @@ def main():
             os.makedirs(os.path.dirname(bin_sh), exist_ok=True)
             if os.path.lexists(bin_sh): os.remove(bin_sh)
             os.symlink("/cores/binpack/bin/sh", bin_sh)
+
+            usr_ldid = os.path.join(stage, "usr", "bin", "ldid")
+            os.makedirs(os.path.dirname(usr_ldid), exist_ok=True)
+            if os.path.lexists(usr_ldid): os.remove(usr_ldid)
+            os.symlink("/cores/binpack/usr/bin/ldid", usr_ldid)
 
             rcd = os.path.join(stage, "private", "etc", "rc.d")
             os.makedirs(rcd, exist_ok=True)

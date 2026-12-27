@@ -27,6 +27,12 @@
   let selectedTarget = "auto";
   let lastDetectedTarget = "";
   let pendingImage = null;
+  let pendingLog = null;
+  let lastNotifiedDevKey = "";
+  try {
+    lastNotifiedDevKey = localStorage.getItem("yg_last_notified_dev_msg") || "";
+  } catch {}
+  let devNotifySeeded = Boolean(lastNotifiedDevKey);
   let logExpanded = false;
   try { selectedTarget = localStorage.getItem("yigitz_gui_target") || "auto"; } catch {}
 
@@ -199,6 +205,7 @@
     if (sb) sb.classList.remove("open");
     if (mobBtn) mobBtn.setAttribute("aria-expanded", "false");
     if (tab === "messages") {
+      hideMsgToast();
       loadMessages(false);
       syncCrashDrawer(true);
       if (!msgPollTimer) {
@@ -1110,9 +1117,38 @@
       badge.hidden = false;
     } else if (!peekOnly) {
       badge.hidden = true;
+      hideMsgToast();
+    }
+    const nextItems = Array.isArray(r.data.items) ? r.data.items : [];
+    const devItems = nextItems.filter((x) => x && x.sender === "dev" && Number(x.msg_id || 0) > 0 && String(x.text || "").trim());
+    const latestDev = devItems.length ? devItems[devItems.length - 1] : null;
+    if (latestDev) {
+      const devKey = `${latestDev.uid || ""}:${latestDev.ts || 0}`;
+      if (!devNotifySeeded && unread === 0) {
+        devNotifySeeded = true;
+        lastNotifiedDevKey = devKey;
+        try { localStorage.setItem("yg_last_notified_dev_msg", devKey); } catch {}
+      } else if (devKey !== lastNotifiedDevKey && (unread > 0 || activeTab !== "messages" || document.hidden)) {
+        devNotifySeeded = true;
+        lastNotifiedDevKey = devKey;
+        try { localStorage.setItem("yg_last_notified_dev_msg", devKey); } catch {}
+        const preview = String(latestDev.text || "").trim().replace(/\s+/g, " ").slice(0, 180);
+        if (preview) {
+          api("/api/notify", {
+            method: "POST",
+            body: JSON.stringify({
+              title: "yigitzra1n",
+              subtitle: "New message from Yigit",
+              body: preview,
+            }),
+          }).catch(() => {});
+          if (activeTab !== "messages") {
+            showMsgToast(preview);
+          }
+        }
+      }
     }
     if (!peekOnly) {
-      const nextItems = Array.isArray(r.data.items) ? r.data.items : [];
       const sig = nextItems.map((x) => `${x.uid || ""}:${x.ts || 0}:${(x.text || "").length}:${x.attachment ? x.attachment.id : ""}`).join("|");
       if (!silent || sig !== lastChatSig) {
         lastChatSig = sig;
@@ -1122,13 +1158,31 @@
     }
   };
 
+  const msgToast = document.getElementById("msg-toast");
+  const msgToastText = document.getElementById("msg-toast-text");
+  const hideMsgToast = () => {
+    if (msgToast) msgToast.hidden = true;
+  };
+  const showMsgToast = (text) => {
+    if (!msgToast) return;
+    if (msgToastText) msgToastText.textContent = text;
+    msgToast.hidden = false;
+  };
+  document.getElementById("msg-toast-open")?.addEventListener("click", () => {
+    hideMsgToast();
+    switchTab("messages");
+  });
+  document.getElementById("msg-toast-dismiss")?.addEventListener("click", hideMsgToast);
+
   const msgInput = document.getElementById("msg-input");
   const msgForm = document.getElementById("msg-form");
   const msgSendBtn = document.getElementById("msg-send-btn");
   const msgFileInput = document.getElementById("msg-file-input");
   const msgAttachBtn = document.getElementById("msg-attach-btn");
+  const msgAttachLogBtn = document.getElementById("msg-attach-log-btn");
   const msgImgPreview = document.getElementById("msg-img-preview");
   const msgImgThumb = document.getElementById("msg-img-thumb");
+  const msgLogIcon = document.getElementById("msg-log-icon");
   const msgImgName = document.getElementById("msg-img-name");
   const msgImgSize = document.getElementById("msg-img-size");
   const msgImgClear = document.getElementById("msg-img-clear");
@@ -1136,9 +1190,45 @@
 
   const clearPendingImage = () => {
     pendingImage = null;
+    pendingLog = null;
     if (msgFileInput) msgFileInput.value = "";
     if (msgImgPreview) msgImgPreview.hidden = true;
-    if (msgImgThumb) msgImgThumb.src = "";
+    if (msgImgThumb) {
+      msgImgThumb.src = "";
+      msgImgThumb.hidden = false;
+    }
+    if (msgLogIcon) msgLogIcon.hidden = true;
+  };
+
+  const attachConsoleLog = () => {
+    const errEl = document.getElementById("msg-error");
+    const txt = getAllConsoleText().trim();
+    if (!txt) {
+      if (errEl) {
+        errEl.textContent = "Console log is empty. Run a command first or type a message.";
+        errEl.hidden = false;
+      }
+      return false;
+    }
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const fname = `yigitzra1n-log-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.log`;
+    const byteLen = new TextEncoder().encode(txt).length;
+    const lineCount = txt.split("\n").length;
+    pendingImage = null;
+    pendingLog = { text: txt, filename: fname, size: byteLen, lineCount };
+    if (msgFileInput) msgFileInput.value = "";
+    if (msgImgThumb) {
+      msgImgThumb.src = "";
+      msgImgThumb.hidden = true;
+    }
+    if (msgLogIcon) msgLogIcon.hidden = false;
+    if (msgImgName) msgImgName.textContent = fname;
+    if (msgImgSize) msgImgSize.textContent = `${fmtSize(byteLen)} · ${lineCount} lines`;
+    if (msgImgPreview) msgImgPreview.hidden = false;
+    if (errEl) errEl.hidden = true;
+    msgInput?.focus();
+    return true;
   };
 
   const setPendingImageFile = (file) => {
@@ -1157,8 +1247,13 @@
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = String(reader.result || "");
+      pendingLog = null;
       pendingImage = { dataUrl, filename: file.name || "screenshot.png", size: file.size };
-      if (msgImgThumb) msgImgThumb.src = dataUrl;
+      if (msgLogIcon) msgLogIcon.hidden = true;
+      if (msgImgThumb) {
+        msgImgThumb.hidden = false;
+        msgImgThumb.src = dataUrl;
+      }
       if (msgImgName) msgImgName.textContent = pendingImage.filename;
       if (msgImgSize) msgImgSize.textContent = fmtSize(pendingImage.size);
       if (msgImgPreview) msgImgPreview.hidden = false;
@@ -1173,12 +1268,17 @@
       const r = await api("/api/pick_file", { method: "POST", body: JSON.stringify({ ext: "image" }) });
       if (r.ok && r.data) {
         if (r.data.data_url) {
+          pendingLog = null;
           pendingImage = {
             dataUrl: r.data.data_url,
             filename: r.data.name || "image.png",
             size: Number(r.data.size || 0),
           };
-          if (msgImgThumb) msgImgThumb.src = pendingImage.dataUrl;
+          if (msgLogIcon) msgLogIcon.hidden = true;
+          if (msgImgThumb) {
+            msgImgThumb.hidden = false;
+            msgImgThumb.src = pendingImage.dataUrl;
+          }
           if (msgImgName) msgImgName.textContent = pendingImage.filename;
           if (msgImgSize) msgImgSize.textContent = fmtSize(pendingImage.size);
           if (msgImgPreview) msgImgPreview.hidden = false;
@@ -1186,7 +1286,10 @@
           return;
         }
         if (r.data.path) {
+          pendingLog = null;
           pendingImage = { path: r.data.path, filename: r.data.path.split(/[\\/]/).pop() || "image.png", size: 0 };
+          if (msgLogIcon) msgLogIcon.hidden = true;
+          if (msgImgThumb) msgImgThumb.hidden = true;
           if (msgImgName) msgImgName.textContent = pendingImage.filename;
           if (msgImgSize) msgImgSize.textContent = "Selected";
           if (msgImgPreview) msgImgPreview.hidden = false;
@@ -1197,6 +1300,13 @@
       }
     } catch {}
     if (msgFileInput) msgFileInput.click();
+  });
+  msgAttachLogBtn?.addEventListener("click", () => {
+    attachConsoleLog();
+  });
+  document.getElementById("con-send-log-btn")?.addEventListener("click", () => {
+    switchTab("messages");
+    attachConsoleLog();
   });
   msgFileInput?.addEventListener("change", () => {
     const f = msgFileInput.files && msgFileInput.files[0];
@@ -1248,14 +1358,24 @@
     e.preventDefault();
     const txt = msgInput.value.trim();
     const errEl = document.getElementById("msg-error");
-    if (!pendingImage && txt.length < 2) {
-      errEl.textContent = "Write a message or attach an image.";
+    if (!pendingImage && !pendingLog && txt.length < 2) {
+      errEl.textContent = "Write a message, attach an image, or click Log.";
       errEl.hidden = false;
       return;
     }
     msgSendBtn.disabled = true;
     const sname = document.getElementById("msg-name-input").value.trim();
-    const r = pendingImage
+    const r = pendingLog
+      ? await api("/api/send_log", {
+          method: "POST",
+          body: JSON.stringify({
+            text: pendingLog.text,
+            filename: pendingLog.filename,
+            message: txt,
+            sender_name: sname,
+          }),
+        })
+      : pendingImage
       ? await api("/api/send_image", {
           method: "POST",
           body: JSON.stringify(

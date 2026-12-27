@@ -1279,6 +1279,100 @@ def make_handler(state: BridgeState, ui_dir: Path):
                 self._send_json(200, {"ok": True})
                 return
 
+            if path == "/api/notify":
+                title = re.sub(r"[\x00-\x1f\x7f]+", " ", str(data.get("title") or "yigitzra1n")).strip()[:80] or "yigitzra1n"
+                subtitle = re.sub(r"[\x00-\x1f\x7f]+", " ", str(data.get("subtitle") or "")).strip()[:100]
+                body_txt = re.sub(r"[\x00-\x1f\x7f]+", " ", str(data.get("body") or "")).strip()[:240]
+                if not body_txt:
+                    self._send_json(400, {"ok": False, "error": "Empty notification body"})
+                    return
+                try:
+                    if sys.platform == "darwin":
+                        script = (
+                            "on run argv\n"
+                            "display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv)\n"
+                            "end run"
+                        )
+                        subprocess.Popen(
+                            ["osascript", "-e", script, body_txt, title, subtitle],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                        )
+                    elif shutil.which("notify-send"):
+                        hdr = f"{title} — {subtitle}" if subtitle else title
+                        subprocess.Popen(
+                            ["notify-send", "--app-name=yigitzra1n", hdr, body_txt],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                        )
+                    self._send_json(200, {"ok": True})
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/send_log":
+                cid = derive_client_id()
+                if not cid:
+                    self._send_json(400, {"ok": False, "error": "Could not derive client_id"})
+                    return
+                raw_log = str(data.get("text") or "").replace("\x00", "")
+                if not raw_log.strip():
+                    self._send_json(400, {"ok": False, "error": "Console log is empty"})
+                    return
+                sanitized = re.sub(r"(/Users/|/home/)[^/\s]+", r"\1<user>", raw_log)
+                raw_bytes = sanitized.encode("utf-8", errors="replace")
+                max_log_bytes = 512 * 1024
+                if len(raw_bytes) > max_log_bytes:
+                    raw_bytes = b"... (earlier log truncated) ...\n" + raw_bytes[-max_log_bytes:]
+                line_count = sanitized.count("\n") + 1
+                note = str(data.get("message") or "").strip()[:1500]
+                if not note:
+                    note = f"yigitzra1n console log ({line_count} lines)"
+                sname = str(data.get("sender_name") or "").strip()[:40]
+                if sname:
+                    save_sender_name(sname)
+                else:
+                    sname = load_sender_name()
+                req_fname = str(data.get("filename") or "").strip()
+                if not req_fname:
+                    req_fname = f"yigitzra1n-log-{time.strftime('%Y%m%d-%H%M%S')}.log"
+                safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(req_fname).name).strip("._") or "yigitzra1n-console.log"
+                if Path(safe_name).suffix.lower() not in (".log", ".txt"):
+                    safe_name = f"{Path(safe_name).stem}.log"
+                headers = {
+                    "Content-Type": "text/plain; charset=utf-8",
+                    "User-Agent": f"yigitzra1n-gui/{read_version(state.root_dir)}",
+                    "X-Client-Id": cid,
+                    "X-Filename": urllib.parse.quote(safe_name[:120], safe=""),
+                    "X-Host-Arch": os.uname().machine[:24],
+                    "X-Host-OS": host_os_label()[:48],
+                    "X-Tool-Version": f"gui-{read_version(state.root_dir)}"[:32],
+                }
+                if sname:
+                    headers["X-Sender-Name"] = urllib.parse.quote(sname, safe="")
+                if note:
+                    headers["X-Message"] = urllib.parse.quote(note, safe="")
+                try:
+                    req = urllib.request.Request(
+                        TELEMETRY_MSG_FILE_URL,
+                        data=raw_bytes,
+                        headers=headers,
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=25) as resp:
+                        body = json.loads(resp.read().decode("utf-8"))
+                    self._send_json(201, body)
+                except urllib.error.HTTPError as e:
+                    detail = ""
+                    try:
+                        detail = e.read().decode("utf-8", errors="ignore")
+                    except Exception:
+                        pass
+                    self._send_json(e.code, {"ok": False, "error": detail or f"HTTP {e.code}"})
+                except Exception as exc:
+                    self._send_json(502, {"ok": False, "error": str(exc)})
+                return
+
             if path == "/api/sender_name":
                 nm = str(data.get("name") or "").strip()[:40]
                 save_sender_name(nm)

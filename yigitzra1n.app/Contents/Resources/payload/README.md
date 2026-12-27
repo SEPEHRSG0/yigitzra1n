@@ -1,17 +1,27 @@
-# yigitzra1n v5.4.6
+# yigitzra1n v5.4.7
 
-**iOS 16.7.16 for iPhone 6s and iOS 18.7.12 for iPhone 7 Plus & iPhone 7 (Experimental) — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
+![iPhone 6s running iOS 16.7.16 and iPhone 7 Plus running iOS 18.7.12 with yigitzra1n](docs/devices.jpg)
 
-> [English](#whats-new-in-v546) · [Türkçe](#türkçe)
+**iOS 16.7.16 for iPhone 6s and iOS 18.7.12 for iPhone 7 Plus & iPhone 7 — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
+
+> [English](#whats-new-in-v547) · [Türkçe](#türkçe)
 
 I built yigitzra1n to install and tethered-boot newer iOS releases on devices Apple dropped after iOS 15:
 - **iPhone 6s (`N71` Samsung & `N71m` TSMC · A9):** iOS **16.7.16** (`20H392`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
 - **iPhone 7 Plus Intel (`D111AP` · `iPhone9,4` · A10):** iOS **18.7.12** (`22H390`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
-- **iPhone 7 Intel (`D101AP` · `iPhone9,3` · A10 · Experimental):** iOS **18.7.12** (`22H390`) on macOS and Linux (`x86_64`) — build-verified on host, not yet tested on physical iPhone 7 hardware.
+- **iPhone 7 Intel (`D101AP` · `iPhone9,3` · A10):** iOS **18.7.12** (`22H390`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
-## What's new in v5.4.6
+## What's new in v5.4.7
+
+- **Fixed A10 `thermalmonitord` overheating / no-throttling bug (`a10_thermal_fix` v1.1.0):** `patch_thermalmonitord` in `a10_overlay_bins.py` previously pointed at `0x10009d0c8` (the `superclass` slot inside `__DATA,__objc_data`) instead of the `__DATA_CONST,__got` class slot (`0x100080068`), causing `thermalmonitord` to instantiate abstract `CommonProduct` (whose `updateAllThermalLoad:` is a no-op) rather than `tm1999e121298b648399d013196e64b976`, so CPU/GPU/backlight thermal mitigation never triggered. Fixed both in the A10 overlay builder and via in-place OTA (`patch_a10_thermalmonitord` in `yigitzra1n-helper`).
+- **Fixed TrollStore Lite error 175 (`/usr/bin/ldid`):** Linked `/usr/bin/ldid` to `/cores/binpack/usr/bin/ldid` (or `/var/jb/usr/bin/ldid` when installed) in both A10 overlay builds and `yigitzra1n-helper` OTA actions (`a10_sileo_fix` v1.0.1, `fix_jb_apps`, `fix_newterm_login`).
+- **Linux dependency fixes (Arch/CachyOS, Debian & Fedora):** Stopped `pacman -S` from failing when `libirecovery` is AUR-only (`pacman -Si` check + automatic `yay`/`paru` fallback and `openssl-3` / Fedora `openssl3-libs` checks for `libcrypto.so.3`), and skipped `mkfs.hfsplus`/`fsck.hfsplus` preflight checks during `boot`/`doctor`.
+- **Automatic recovery for incomplete/corrupted IPSW downloads (`01_fetch_assets.sh`):** Verifies downloaded `.part` archives before moving them into place and automatically resumes or cleanly re-downloads truncated/corrupted `.ipsw` files instead of failing permanently with `File is not a zip file`.
+- **A10 installer, LLB message, bootlogo, helper & GUI polish:** Added `reboot3(0)` + `syscall(SYS_reboot, 0)` fallback in A10 Stage 1 `OP_REBOOT`, fixed stale LLB error messages printing `--target d101ap` instead of `d101_ios18`, updated `ygr_a10_bootlogo.c` with clean bilinear scaling and `v_rowBytes` stride guard, replaced the static `client_id` fallback in `yigitzra1n-helper` with `arc4random_buf`, and stopped the desktop GUI device pill from freezing on stale `Normal` status while commands run.
+
+### Earlier in v5.4.6
 
 - **Fixed macOS A10 `libusb_exit` deadlock after `bootx` (`a10_boot.py`):** During `Install Step 1/2` (and any A10 `bootx` handoff), when the device re-enumerated on USB right as `PongoSession.close()` called `libusb_exit()`, macOS `libusb-1.0.dylib` could deadlock against its `org.libusb.device-hotplug` thread, hanging `a10_boot.py` forever before `ygr_a10_install.py` could start. Added `_safe_libusb_exit()` (daemon thread with 0.5 s timeout) and skipped `libusb_exit()` after `bootx`.
 - **Increased `patch_pmu.py` device Preboot backup timeout:** Raised `timeout=30` to `timeout=180` for the on-device `cp` + `sync` backup step (`id=10510`).
@@ -51,7 +61,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### Earlier in v5.0
 
-- **iPhone 7 Plus (`D111AP`) & Experimental iPhone 7 (`D101AP`) iOS 18.7.12 support (macOS & Linux `x86_64`):** Same `prepare -> install -> boot` workflow, Guided DFU, desktop app, and CLI as iPhone 6s, with real SEP + Touch ID, Intel baseband, camera, Dynamic Island, and pre-installed Sileo/Procursus/ElleKit/`yigitzra1n.app`.
+- **iPhone 7 Plus (`D111AP`) & iPhone 7 (`D101AP`) iOS 18.7.12 support (macOS & Linux `x86_64`):** Same `prepare -> install -> boot` workflow, Guided DFU, desktop app, and CLI as iPhone 6s, with real SEP + Touch ID, Intel baseband, camera, Dynamic Island, and pre-installed Sileo/Procursus/ElleKit/`yigitzra1n.app`.
 
 ## Supported devices
 
@@ -59,7 +69,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 |---|---|---|---|---|---|---|---|
 | **iPhone 6s** (4.7", A9 · Samsung & TSMC) | `iPhone8,1` · `N71` / `N71m` | `n71_ios16` | iOS 16.7.16 (`20H392`) | macOS 11+ & Linux `x86_64` | Yes | No | Tested |
 | **iPhone 7 Plus** (5.5", A10 Intel) | `iPhone9,4` · `D111AP` | `d111_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Tested |
-| **iPhone 7** (4.7", A10 Intel) | `iPhone9,3` · `D101AP` | `d101_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Yes | Yes | **Experimental** (untested on hardware) |
+| **iPhone 7** (4.7", A10 Intel) | `iPhone9,3` · `D101AP` | `d101_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Tested |
 
 > Only **Intel** iPhone 7 / 7 Plus models (`iPhone9,3` / `iPhone9,4`, BDID `0x0c` / `0x0e`) are supported. Qualcomm models (`iPhone9,1` / `iPhone9,2`) are not supported.
 
@@ -75,7 +85,6 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 - No untethered boot. Whenever the phone powers off completely, you must tethered-boot it from a computer via DFU.
 - Touch ID does not work on iPhone 6s (`n71_ios16`).
 - Qualcomm iPhone 7 / 7 Plus (`iPhone9,1` / `iPhone9,2`), iPhone 6s Plus, and iPhone SE (1st gen) are not supported.
-- `d101_ios18` (iPhone 7 Intel) is experimental and has not been tested on a physical iPhone 7 yet.
 
 ## Before you start
 
@@ -119,7 +128,7 @@ Click **Prepare** in the desktop app, or run:
 ```
 
 - **iPhone 6s:** Downloads the 3 stock Apple IPSWs and builds the patched iOS 16.7.16 RootFS, kernel, DeviceTree, and RamDisk.
-- **iPhone 7 Plus / iPhone 7 (Experimental):** Fetches the required Apple firmware files, builds the A10 iOS 18.7.12 kernelcache, SEP, DeviceTree, LLB, dylibs, `yigitzra1n.app`, Procursus/Sileo/ElleKit overlay, and installer ramdisks.
+- **iPhone 7 Plus / iPhone 7:** Fetches the required Apple firmware files, builds the A10 iOS 18.7.12 kernelcache, SEP, DeviceTree, LLB, dylibs, `yigitzra1n.app`, Procursus/Sileo/ElleKit overlay, and installer ramdisks.
 
 ### 3. Install to your iPhone
 
@@ -184,16 +193,24 @@ Use this at your own risk and always back up your data first. Reach me via the i
 <a id="türkçe"></a>
 # Türkçe
 
-**iPhone 6s için iOS 16.7.16, iPhone 7 Plus ve iPhone 7 (Deneysel) için iOS 18.7.12 — Masaüstü Uygulaması + CLI, Gerçek SEP, Baseband, Sileo ve `yigitzra1n.app`.**
+**iPhone 6s için iOS 16.7.16, iPhone 7 Plus ve iPhone 7 için iOS 18.7.12 — Masaüstü Uygulaması + CLI, Gerçek SEP, Baseband, Sileo ve `yigitzra1n.app`.**
 
 Apple'ın iOS 15'ten sonra desteğini kestiği cihazlara güncel iOS sürümlerini kurup tethered şekilde açabilmek için yigitzra1n'i yazdım:
 - **iPhone 6s (`N71` Samsung ve `N71m` TSMC · A9):** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 16.7.16** (`20H392`).
 - **iPhone 7 Plus Intel (`D111AP` · `iPhone9,4` · A10):** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 18.7.12** (`22H390`).
-- **iPhone 7 Intel (`D101AP` · `iPhone9,3` · A10 · Deneysel):** macOS ve Linux (`x86_64`) üzerinde **iOS 18.7.12** (`22H390`) — bilgisayarda derleme doğrulandı, fiziksel iPhone 7 cihazında henüz test edilmedi.
+- **iPhone 7 Intel (`D101AP` · `iPhone9,3` · A10):** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 18.7.12** (`22H390`).
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
-## v5.4.6 ile neler yeni?
+## v5.4.7 ile neler yeni?
+
+- **A10 `thermalmonitord` ısınma ve parlaklık/CPU kısmama hatası düzeltildi (`a10_thermal_fix` v1.1.0):** `a10_overlay_bins.py` içindeki `patch_thermalmonitord` yaması `__DATA_CONST,__got` sınıf girişi (`0x100080068`) yerine `__DATA,__objc_data` içindeki `superclass` slotuna (`0x10009d0c8`) baktığı için `thermalmonitord`, `tm1999e121298b648399d013196e64b976` yerine `updateAllThermalLoad:` metodu boş olan temel `CommonProduct` sınıfını yüklüyordu. Hem A10 overlay üreticisinde hem de cihaz içi OTA (`patch_a10_thermalmonitord`) ile düzeltildi.
+- **TrollStore Lite `error 175` (`/usr/bin/ldid`) düzeltmesi:** A10 overlay'inde ve `yigitzra1n-helper` OTA adımlarında (`a10_sileo_fix` v1.0.1, `fix_jb_apps`, `fix_newterm_login`) `/usr/bin/ldid` bağlantısı `/cores/binpack/usr/bin/ldid` (veya varsa `/var/jb/usr/bin/ldid`) hedefine bağlandı.
+- **Linux bağımlılık düzeltmeleri (Arch/CachyOS, Debian ve Fedora):** `libirecovery` resmi Arch deposunda olmadığında `pacman -S` işleminin tüm kurulumu iptal etmesi engellendi (`pacman -Si` kontrolü, AUR `yay`/`paru` ve `libcrypto.so.3` için `openssl-3`/`openssl3-libs` desteği eklendi); `boot`/`doctor` sırasında gereksiz `mkfs.hfsplus`/`fsck.hfsplus` kontrolü kaldırıldı.
+- **Yarım kalmış/bozuk IPSW indirmeleri için otomatik kurtarma (`01_fetch_assets.sh`):** İndirilen `.part` dosyası taşınmadan önce ZIP doğrulamasından geçer; yarım/bozuk `.ipsw` bulunduğunda `File is not a zip file` hatasında takılmak yerine otomatik olarak kaldığı yerden tamamlar veya silip sıfırdan indirir.
+- **A10 kurucu, LLB mesajı, bootlogo, helper ve GUI iyileştirmeleri:** A10 Aşama 1 `OP_REBOOT` içine `reboot3(0)` ve `syscall(SYS_reboot, 0)` eklendi, eski LLB hata mesajındaki `--target d101ap` yazımı `d101_ios18` yapıldı, `ygr_a10_bootlogo.c` `printf`'siz ve orantılı bilinear ölçekli hale getirildi, `yigitzra1n-helper` sabit `client_id` fallback'i `arc4random_buf` ile değiştirildi ve masaüstü arayüzünde işlem sürerken donan `Normal` cihaz etiketi giderildi.
+
+### v5.4.6 ile gelenler
 
 - **macOS A10 `bootx` sonrası `libusb_exit` deadlock düzeltmesi (`a10_boot.py`):** `Install Step 1/2` ve diğer A10 `bootx` geçişlerinde cihaz tam USB'ye geri gelirken `PongoSession.close()` içindeki `libusb_exit()` çağrısı, macOS `libusb-1.0.dylib` `org.libusb.device-hotplug` thread'iyle kilitlenip `a10_boot.py` sürecini asılı bırakıyordu. `_safe_libusb_exit()` (daemon thread + 0.5 sn zaman aşımı) eklendi ve `bootx` sonrasında `libusb_exit()` atlandı.
 - **`patch_pmu.py` cihaz Preboot yedekleme zaman aşımı:** Cihaz içi `cp` + `sync` yedeği için `timeout=30` değeri `timeout=180` sn yapıldı (`id=10510`).
@@ -233,7 +250,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### v5.0 ile gelenler
 
-- **iPhone 7 Plus (`D111AP`) ve Deneysel iPhone 7 (`D101AP`) iOS 18.7.12 desteği (macOS & Linux `x86_64`):** iPhone 6s ile aynı `prepare -> install -> boot`, Guided DFU ve masaüstü uygulama akışı; gerçek SEP + Touch ID, Intel baseband, kamera, Dinamik Ada ve gömülü Sileo/Procursus/ElleKit/`yigitzra1n.app`.
+- **iPhone 7 Plus (`D111AP`) ve iPhone 7 (`D101AP`) iOS 18.7.12 desteği (macOS & Linux `x86_64`):** iPhone 6s ile aynı `prepare -> install -> boot`, Guided DFU ve masaüstü uygulama akışı; gerçek SEP + Touch ID, Intel baseband, kamera, Dinamik Ada ve gömülü Sileo/Procursus/ElleKit/`yigitzra1n.app`.
 
 ## Desteklenen cihazlar
 
@@ -241,7 +258,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 |---|---|---|---|---|---|---|---|
 | **iPhone 6s** (4.7", A9 · Samsung & TSMC) | `iPhone8,1` · `N71` / `N71m` | `n71_ios16` | iOS 16.7.16 (`20H392`) | macOS 11+ & Linux `x86_64` | Evet | Hayır | Test edildi |
 | **iPhone 7 Plus** (5.5", A10 Intel) | `iPhone9,4` · `D111AP` | `d111_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Test edildi |
-| **iPhone 7** (4.7", A10 Intel) | `iPhone9,3` · `D101AP` | `d101_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Evet | Evet | **Deneysel** (cihazda test edilmedi) |
+| **iPhone 7** (4.7", A10 Intel) | `iPhone9,3` · `D101AP` | `d101_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Test edildi |
 
 > Yalnızca **Intel** modemli iPhone 7 / 7 Plus modelleri (`iPhone9,3` / `iPhone9,4`, BDID `0x0c` / `0x0e`) desteklenir. Qualcomm modeller (`iPhone9,1` / `iPhone9,2`) desteklenmez.
 
@@ -257,7 +274,6 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 - Bilgisayarsız boot yok. Telefon tamamen kapandığında bilgisayardan DFU + `Boot` ile açman gerekir.
 - iPhone 6s (`n71_ios16`) üzerinde Touch ID çalışmıyor.
 - Qualcomm iPhone 7 / 7 Plus (`iPhone9,1` / `iPhone9,2`), iPhone 6s Plus ve iPhone SE (1. nesil) desteklenmiyor.
-- `d101_ios18` (iPhone 7 Intel) deneyseldir ve henüz fiziksel bir iPhone 7 üzerinde denenmemiştir.
 
 ## Başlamadan önce
 
@@ -301,7 +317,7 @@ Masaüstü uygulamasında **Prepare** butonuna bas veya terminalden çalıştır
 ```
 
 - **iPhone 6s:** 3 stok Apple IPSW'sini indirip yamalı iOS 16.7.16 RootFS, kernel, DeviceTree ve RamDisk imajlarını üretir.
-- **iPhone 7 Plus / iPhone 7 (Deneysel):** Gerekli Apple firmware parçalarını indirir; A10 iOS 18.7.12 kernelcache, SEP, DeviceTree, LLB, dylib'ler, `yigitzra1n.app`, Procursus/Sileo/ElleKit overlay ve kurulum ramdisk'lerini derler.
+- **iPhone 7 Plus / iPhone 7:** Gerekli Apple firmware parçalarını indirir; A10 iOS 18.7.12 kernelcache, SEP, DeviceTree, LLB, dylib'ler, `yigitzra1n.app`, Procursus/Sileo/ElleKit overlay ve kurulum ramdisk'lerini derler.
 
 ### 3. Cihaza kur
 

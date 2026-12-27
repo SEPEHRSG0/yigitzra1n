@@ -277,7 +277,7 @@ struct FeaturesView: View {
                             Toggle(isOn: $state.tweaks.compactDi) {
                                 YGRowLabel(
                                     "Compact Island",
-                                    subtitle: "Slimmer and narrower Dynamic Island (96x32 pt)",
+                                    subtitle: "Slimmer, higher Dynamic Island with tighter top spacing",
                                     icon: "capsule.portrait.inset.filled",
                                     color: YGTheme.indigo
                                 )
@@ -317,6 +317,17 @@ struct FeaturesView: View {
                     }
 
                     Section {
+                        Toggle(isOn: $state.tweaks.xGestures) {
+                            YGRowLabel(
+                                "iPhone X Gestures",
+                                subtitle: "Bottom home bar, swipe-up navigation, and top-right Control Center",
+                                icon: "rectangle.bottomthird.inset.filled",
+                                color: YGTheme.indigo
+                            )
+                        }
+                        .tint(YGTheme.accent)
+                        .listRowBackground(YGTheme.card)
+
                         Toggle(isOn: $state.tweaks.alwaysOnDisplay) {
                             YGRowLabel(
                                 "Always-On Display",

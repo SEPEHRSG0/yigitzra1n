@@ -81,6 +81,15 @@
       </header>
 
       <main class="workspace" id="workspace">
+        <div id="broadcast-toast" class="msg-toast app-notice" role="status" aria-live="polite" hidden>
+          <div class="msg-toast-body">
+            <strong id="broadcast-toast-title">yigitzra1n</strong>
+            <span id="broadcast-toast-text" class="muted"></span>
+          </div>
+          <div class="msg-toast-actions">
+            <button type="button" class="notice-close-btn" id="broadcast-toast-dismiss" aria-label="Close notice">&times;</button>
+          </div>
+        </div>
         <div id="msg-toast" class="msg-toast" role="status" aria-live="polite" hidden>
           <div class="msg-toast-body">
             <strong id="msg-toast-title">New message from Yigit</strong>

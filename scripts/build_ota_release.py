@@ -938,6 +938,16 @@ def main() -> None:
                 else []
             ),
             {
+                "id": "a10_d101_camera_fix",
+                "version": "1.0.0",
+                "title": "iPhone 7 (D101) Camera Crash Fix",
+                "summary": "Fixes cameracaptured crash (BWSISNode nil node on iPhone 7 D101AP) by updating stillImageNoiseReductionAndFusionScheme to 2 in CMCapture AVCaptureSession.plist and restarting cameracaptured.",
+                "requires_respring": False,
+                "requires_reboot": False,
+                "files": [],
+                "actions": ["fix_a10_d101_camera"],
+            },
+            {
                 "id": "a10_sileo_fix",
                 "version": "1.0.1",
                 "title": "Sileo Permissions, Root Helper, ldid & Repos Fix",

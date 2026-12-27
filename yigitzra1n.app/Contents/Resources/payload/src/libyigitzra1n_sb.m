@@ -255,9 +255,19 @@ static NSUInteger (*g_orig_gridType)(id, SEL);
 static void (*g_orig_qaLayout)(id, SEL) = NULL;
 static id (*g_orig_dsStyleAttrs)(id, SEL, NSInteger) = NULL;
 static double (*g_orig_dsNormalIconScale)(id, SEL) = NULL;
+static long (*g_orig_dsNormalIconSize)(id, SEL) = NULL;
+static long (*g_orig_dsExpandedIconSize)(id, SEL) = NULL;
+static double (*g_orig_dsMinScaleFactor)(id, SEL) = NULL;
 static void (*g_orig_dsUpdateItemScale)(id, SEL, id, double) = NULL;
+static void (*g_orig_dsUpdateItemHiddenScale)(id, SEL, id, BOOL, double) = NULL;
 static double (*g_orig_dsTrailingScaleFixed)(id, SEL, double, BOOL) = NULL;
 static double (*g_orig_dsLeadingScaleFixed)(id, SEL, double) = NULL;
+static double (*g_orig_cskSubY)(id, SEL) = NULL;
+static double (*g_orig_cskTimeY)(id, SEL) = NULL;
+static double (*g_orig_cskCompY)(id, SEL) = NULL;
+static double (*g_orig_cskLeadInset)(id, SEL) = NULL;
+static double (*g_orig_cskLeadInsetCls)(id, SEL) = NULL;
+static BOOL g_di_active = NO;
 static double (*g_orig_ccHeaderHeight)(id, SEL) = NULL;
 static void (*g_orig_hpLayoutSubviews)(id, SEL) = NULL;
 static YGEdgeInsets (*g_orig_portraitInsets)(id, SEL) = NULL;
@@ -414,23 +424,49 @@ static void yg_qaLayoutSubviews(id self, SEL cmd) {
 }
 
 static double yg_dsNormalIconScale(id self, SEL cmd) {
-    double orig = g_orig_dsNormalIconScale ? g_orig_dsNormalIconScale(self, cmd) : 1.0;
-    return fmax(orig, 1.24);
+    (void)self;
+    (void)cmd;
+    return 1.18;
+}
+
+static long yg_dsNormalIconSize(id self, SEL cmd) {
+    (void)self;
+    (void)cmd;
+    static BOOL logged_nis = NO;
+    if (!logged_nis) {
+        logged_nis = YES;
+        write_log("6s DynamicSplit normalIconSize -> 5 (@2x native)");
+    }
+    return 5;
+}
+
+static long yg_dsExpandedIconSize(id self, SEL cmd) {
+    (void)self;
+    (void)cmd;
+    return 11;
+}
+
+static double yg_dsMinScaleFactor(id self, SEL cmd) {
+    (void)self;
+    (void)cmd;
+    return 1.0;
 }
 
 static id yg_dsStyleAttrs(id self, SEL cmd, NSInteger style) {
     id attrs = g_orig_dsStyleAttrs ? g_orig_dsStyleAttrs(self, cmd, style) : nil;
-    if (attrs && [attrs respondsToSelector:sel_registerName("iconScale")] &&
-        [attrs respondsToSelector:sel_registerName("setIconScale:")]) {
-        double cur = ((double (*)(id, SEL))objc_msgSend)(attrs, sel_registerName("iconScale"));
-        if (cur > 0.1 && cur < 1.24) {
-            ((void (*)(id, SEL, double))objc_msgSend)(attrs, sel_registerName("setIconScale:"), 1.24);
-            static BOOL logged_is = NO;
-            if (!logged_is) {
-                logged_is = YES;
-                char buf[96];
-                snprintf(buf, sizeof(buf), "6s styleAttributes iconScale %.2f -> 1.24", cur);
-                write_log(buf);
+    if (attrs) {
+        if ([attrs respondsToSelector:sel_registerName("iconSize")] &&
+            [attrs respondsToSelector:sel_registerName("setIconSize:")]) {
+            long curSz = ((long (*)(id, SEL))objc_msgSend)(attrs, sel_registerName("iconSize"));
+            if (curSz == 1) {
+                ((void (*)(id, SEL, long))objc_msgSend)(attrs, sel_registerName("setIconSize:"), 5);
+            }
+        }
+        if ([attrs respondsToSelector:sel_registerName("iconScale")] &&
+            [attrs respondsToSelector:sel_registerName("setIconScale:")]) {
+            double cur = ((double (*)(id, SEL))objc_msgSend)(attrs, sel_registerName("iconScale"));
+            if (cur > 0.1 && cur < 1.15) {
+                ((void (*)(id, SEL, double))objc_msgSend)(attrs, sel_registerName("setIconScale:"), 1.18);
             }
         }
     }
@@ -455,6 +491,48 @@ static double yg_dsFixedLeading1(id self, SEL cmd, double w) {
 static void yg_dsUpdateItemScale(id self, SEL cmd, id item, double scale) {
     if (scale > 0.01 && scale < 1.0) scale = 1.0;
     if (g_orig_dsUpdateItemScale) g_orig_dsUpdateItemScale(self, cmd, item, scale);
+}
+
+static void yg_dsUpdateItemHiddenScale(id self, SEL cmd, id item, BOOL hidden, double scale) {
+    if (scale > 0.01 && scale < 1.0) {
+        static BOOL logged_hs = NO;
+        if (!logged_hs) {
+            logged_hs = YES;
+            char buf[96];
+            snprintf(buf, sizeof(buf), "6s clamped DynamicSplit item scale %.3f -> 1.000", scale);
+            write_log(buf);
+        }
+        scale = 1.0;
+    }
+    if (g_orig_dsUpdateItemHiddenScale) g_orig_dsUpdateItemHiddenScale(self, cmd, item, hidden, scale);
+}
+
+static double yg_cskSubY(id self, SEL cmd) {
+    (void)self;
+    (void)cmd;
+    return g_di_active ? 54.0 : 45.0;
+}
+
+static double yg_cskTimeY(id self, SEL cmd) {
+    (void)self;
+    (void)cmd;
+    return g_di_active ? 81.0 : 72.0;
+}
+
+static double yg_cskCompY(id self, SEL cmd) {
+    (void)self;
+    (void)cmd;
+    return g_di_active ? 179.0 : 170.0;
+}
+
+static double yg_cskLeadInset(id self, SEL cmd) {
+    double orig = g_orig_cskLeadInset ? g_orig_cskLeadInset(self, cmd) : 0.0;
+    return orig < 1.0 ? 26.0 : orig;
+}
+
+static double yg_cskLeadInsetCls(id self, SEL cmd) {
+    double orig = g_orig_cskLeadInsetCls ? g_orig_cskLeadInsetCls(self, cmd) : 0.0;
+    return orig < 1.0 ? 26.0 : orig;
 }
 
 static double yg_powerWidth(id self, SEL cmd) {
@@ -1308,6 +1386,7 @@ static void yigitzra1n_sb_init(void) {
         BOOL mgDi = read_mg_has_dynamic_island();
         BOOL diPref = (prefs[@"dynamic_island_enabled"] != nil) ? [prefs[@"dynamic_island_enabled"] boolValue] : mgDi;
         BOOL diActive = mgDi && diPref;
+        g_di_active = diActive;
 
         BOOL fixCorners = diActive && [prefs[@"fix_di_corners"] boolValue];
         BOOL compactDi = diActive && [prefs[@"compact_di"] boolValue];
@@ -1357,6 +1436,27 @@ static void yigitzra1n_sb_init(void) {
                     }
                     install_local_method(objc_getClass("CSQuickActionsView"), "layoutSubviews", "v", 2,
                                          (IMP)yg_qaLayoutSubviews, (IMP *)&g_orig_qaLayout);
+                    if (n71 || (ios18 && strncmp(hw, "D10", 3) == 0)) {
+                        dlopen("/System/Library/PrivateFrameworks/CoverSheetKit.framework/CoverSheetKit", RTLD_LAZY);
+                        Class csk = objc_getClass("CSProminentLayoutController");
+                        if (csk) {
+                            install_local_method(csk, "subtitleElementBoundingTopY", "d", 2,
+                                                 (IMP)yg_cskSubY, (IMP *)&g_orig_cskSubY);
+                            install_local_method(csk, "timeElementBoundingTopY", "d", 2,
+                                                 (IMP)yg_cskTimeY, (IMP *)&g_orig_cskTimeY);
+                            install_local_method(csk, "complicationElementBoundingTopY", "d", 2,
+                                                 (IMP)yg_cskCompY, (IMP *)&g_orig_cskCompY);
+                            install_local_method(csk, "leadingPortraitLayoutInset", "d", 2,
+                                                 (IMP)yg_cskLeadInset, (IMP *)&g_orig_cskLeadInset);
+                            Method clm = class_getClassMethod(csk, sel_registerName("leadingPortraitLayoutInset"));
+                            if (clm && method_getImplementation(clm) != (IMP)yg_cskLeadInsetCls) {
+                                g_orig_cskLeadInsetCls = (double (*)(id, SEL))method_getImplementation(clm);
+                                class_replaceMethod(object_getClass(csk), sel_registerName("leadingPortraitLayoutInset"),
+                                                    (IMP)yg_cskLeadInsetCls, method_getTypeEncoding(clm));
+                            }
+                            write_log("hooked CSProminentLayoutController (667h date/time spacing)");
+                        }
+                    }
                     if (a10) {
                         dlopen("/System/Library/PrivateFrameworks/ControlCenterUI.framework/ControlCenterUI", RTLD_LAZY);
                         install_local_method(objc_getClass("CCUIOverlayStatusBarPresentationProvider"), "_effectiveHeaderViewHeight", "d", 2,
@@ -1650,8 +1750,14 @@ static void yigitzra1n_sb_init(void) {
                 if (n71) {
                     install_local_method(targetCls, "condensedPointSizeForCellularType:defaultPointSize:baselineOffset:",
                                          "d", 5, (IMP)yg_cellSize, (IMP *)&g_orig_cellSize);
+                    install_local_method(targetCls, "normalIconSize",
+                                         "q", 2, (IMP)yg_dsNormalIconSize, (IMP *)&g_orig_dsNormalIconSize);
+                    install_local_method(targetCls, "expandedIconSize",
+                                         "q", 2, (IMP)yg_dsExpandedIconSize, (IMP *)&g_orig_dsExpandedIconSize);
                     install_local_method(targetCls, "normalIconScale",
                                          "d", 2, (IMP)yg_dsNormalIconScale, (IMP *)&g_orig_dsNormalIconScale);
+                    install_local_method(targetCls, "minimumItemScaleFactor",
+                                         "d", 2, (IMP)yg_dsMinScaleFactor, (IMP *)&g_orig_dsMinScaleFactor);
                     install_local_method(targetCls, "styleAttributesForStyle:",
                                          "@", 3, (IMP)yg_dsStyleAttrs, (IMP *)&g_orig_dsStyleAttrs);
                     install_local_method(targetCls, "trailingScaleForWidth:includingPrivacyIndicator:",
@@ -1660,6 +1766,8 @@ static void yigitzra1n_sb_init(void) {
                                          "d", 3, (IMP)yg_dsFixedLeading1, (IMP *)&g_orig_dsLeadingScaleFixed);
                     install_local_method(targetCls, "updateDisplayItem:toScale:",
                                          "v", 4, (IMP)yg_dsUpdateItemScale, (IMP *)&g_orig_dsUpdateItemScale);
+                    install_local_method(targetCls, "updateDisplayItem:toDynamicallyHidden:scale:",
+                                         "v", 5, (IMP)yg_dsUpdateItemHiddenScale, (IMP *)&g_orig_dsUpdateItemHiddenScale);
                 }
                 Method ism = class_getInstanceMethod(targetCls, sel_registerName("itemSpacing"));
                 if (ism) method_setImplementation(ism, (IMP)yg_dsItemSpacing);

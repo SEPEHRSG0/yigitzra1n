@@ -1133,18 +1133,8 @@
         lastNotifiedDevKey = devKey;
         try { localStorage.setItem("yg_last_notified_dev_msg", devKey); } catch {}
         const preview = String(latestDev.text || "").trim().replace(/\s+/g, " ").slice(0, 180);
-        if (preview) {
-          api("/api/notify", {
-            method: "POST",
-            body: JSON.stringify({
-              title: "yigitzra1n",
-              subtitle: "New message from Yigit",
-              body: preview,
-            }),
-          }).catch(() => {});
-          if (activeTab !== "messages") {
-            showMsgToast(preview);
-          }
+        if (preview && activeTab !== "messages") {
+          showMsgToast(preview);
         }
       }
     }
@@ -1156,6 +1146,62 @@
         renderChat();
       }
     }
+  };
+
+  const broadcastToast = document.getElementById("broadcast-toast");
+  const broadcastToastTitle = document.getElementById("broadcast-toast-title");
+  const broadcastToastText = document.getElementById("broadcast-toast-text");
+  let activeBroadcastNotif = null;
+  let broadcastListCache = [];
+  let dismissedBroadcastIds = new Set();
+  try {
+    const rawD = JSON.parse(localStorage.getItem("yg_dismissed_broadcast_ids") || "[]");
+    if (Array.isArray(rawD)) dismissedBroadcastIds = new Set(rawD.map(Number));
+  } catch {}
+
+  const renderBroadcastToast = (list) => {
+    if (!broadcastToast) return;
+    broadcastListCache = Array.isArray(list) ? list : [];
+    const next = broadcastListCache.find((n) => n && Number(n.id) > 0 && !dismissedBroadcastIds.has(Number(n.id)));
+    activeBroadcastNotif = next || null;
+    if (!next) {
+      broadcastToast.hidden = true;
+      return;
+    }
+    if (broadcastToastTitle) {
+      const t = String(next.title || "").trim();
+      broadcastToastTitle.textContent = t;
+      broadcastToastTitle.hidden = !t;
+    }
+    if (broadcastToastText) broadcastToastText.textContent = next.body || "";
+    broadcastToast.hidden = false;
+  };
+
+  document.getElementById("broadcast-toast-dismiss")?.addEventListener("click", () => {
+    if (activeBroadcastNotif && Number(activeBroadcastNotif.id) > 0) {
+      dismissedBroadcastIds.add(Number(activeBroadcastNotif.id));
+      try {
+        localStorage.setItem("yg_dismissed_broadcast_ids", JSON.stringify([...dismissedBroadcastIds].slice(-100)));
+      } catch {}
+    }
+    renderBroadcastToast(broadcastListCache);
+  });
+
+  const loadBroadcastNotifications = async () => {
+    const dev = lastDevice || {};
+    const tgt = (wsStatus && wsStatus.target) || "";
+    const board = dev.hardware_model || (tgt === "d111_ios18" ? "D111AP" : tgt === "d101_ios18" ? "D101AP" : "N71AP");
+    const r = await api("/api/notifications", {
+      method: "POST",
+      body: JSON.stringify({
+        board,
+        product_type: dev.product_type || "",
+        ios_version: dev.ios_version || "",
+      }),
+    });
+    if (!r.ok || !r.data || !r.data.ok) return;
+    const list = Array.isArray(r.data.notifications) ? r.data.notifications : [];
+    renderBroadcastToast(list);
   };
 
   const msgToast = document.getElementById("msg-toast");
@@ -1542,10 +1588,12 @@
   refreshStatus();
   refreshDevice();
   loadMessages(true);
+  loadBroadcastNotifications();
   connectStream();
   setInterval(refreshDevice, 2000);
   setInterval(refreshStatus, 8000);
   setInterval(() => {
     if (activeTab !== "messages") loadMessages(true);
   }, 30000);
+  setInterval(loadBroadcastNotifications, 45000);
 })();

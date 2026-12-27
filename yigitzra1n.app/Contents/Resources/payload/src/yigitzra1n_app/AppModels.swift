@@ -506,3 +506,24 @@ struct OtaApplyResult: Codable {
         case installedPatches = "installed_patches"
     }
 }
+
+struct BroadcastNotification: Codable, Identifiable, Equatable {
+    var id: Int
+    var ts: Int
+    var title: String
+    var body: String
+    var targetType: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case ts
+        case title
+        case body
+        case targetType = "target_type"
+    }
+}
+
+struct BroadcastNotificationsResponse: Codable {
+    var ok: Bool?
+    var notifications: [BroadcastNotification]?
+}

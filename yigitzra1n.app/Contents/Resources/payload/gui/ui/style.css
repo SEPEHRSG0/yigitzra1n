@@ -943,6 +943,39 @@ textarea:focus-visible {
   flex-shrink: 0;
 }
 
+.app-notice {
+  align-items: flex-start;
+  border-color: var(--border-hi, var(--accent));
+}
+
+.app-notice .msg-toast-body span {
+  white-space: pre-wrap;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.4;
+}
+
+.notice-close-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.notice-close-btn:hover {
+  color: var(--fg);
+  background: rgba(255, 255, 255, 0.08);
+}
+
 .attach-preview-meta {
   flex: 1 1 auto;
   min-width: 0;

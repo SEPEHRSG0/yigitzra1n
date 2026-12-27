@@ -1,34 +1,12 @@
 import Foundation
 import SwiftUI
 import UIKit
-import UserNotifications
-
-private final class YGNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
-    var onOpenMessages: (() -> Void)?
-
-    func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification,
-        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
-    ) {
-        completionHandler([.banner, .sound, .badge])
-    }
-
-    func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse,
-        withCompletionHandler completionHandler: @escaping () -> Void
-    ) {
-        DispatchQueue.main.async {
-            self.onOpenMessages?()
-        }
-        completionHandler()
-    }
-}
 
 final class AppState: ObservableObject {
     private static let appliedAssetKey = "yg_applied_app_asset_stamp"
     private static let appOpenPingKey = "yg_app_open_ping_stamp"
+    private static let cachedStatusKey = "yg_cached_device_status_v1"
+    private static let dismissedBroadcastIdsKey = "yg_dismissed_broadcast_ids"
 
     @Published var status: DeviceStatus?
     @Published var tweaks: TweaksConfig = TweaksConfig()
@@ -50,9 +28,6 @@ final class AppState: ObservableObject {
 
     private static let senderNameKey = "yg_chat_sender_name"
     private static let lastNotifiedDevKey = "yg_last_notified_dev_msg"
-    private static let notifPromptedKey = "yg_notif_prompted_v1"
-    private let notifDelegate = YGNotificationDelegate()
-    private var notifPermissionRequested = false
 
     @Published var chatItems: [ChatItem] = []
     @Published var senderName: String = UserDefaults.standard.string(forKey: "yg_chat_sender_name") ?? ""
@@ -64,6 +39,8 @@ final class AppState: ObservableObject {
     @Published var latestUnreadReply: ChatItem? = nil
     @Published var isOnMessagesTab: Bool = false
     @Published var shouldOpenMessagesTab: Bool = false
+    @Published var broadcastNotifications: [BroadcastNotification] = []
+    @Published var activeBroadcastNotification: BroadcastNotification? = nil
 
     @Published var crashLogs: [CrashLogEntry] = []
     @Published var isLoadingCrashLogs: Bool = false
@@ -81,6 +58,17 @@ final class AppState: ObservableObject {
     @Published var otaNeedsReboot: Bool = false
 
     private var lastAutoCheckDate: Date = .distantPast
+    private var lastStatusRefreshDate: Date = .distantPast
+    private var isFetchingNotifications: Bool = false
+
+    init() {
+        if let cached = UserDefaults.standard.data(forKey: Self.cachedStatusKey),
+           let st = try? JSONDecoder().decode(DeviceStatus.self, from: cached) {
+            self.status = st
+            self.tweaks = st.tweaks
+            self.savedTweaks = st.tweaks
+        }
+    }
 
     var isA10Ios18: Bool {
         status?.isA10Ios18 ?? DevicePlatform.isA10Ios18
@@ -195,14 +183,21 @@ final class AppState: ObservableObject {
         }
     }
 
-    func refreshStatus(attempt: Int = 0) {
+    func refreshStatus(attempt: Int = 0, force: Bool = true) {
         if isLoading && attempt == 0 { return }
+        if !force && attempt == 0 && status != nil && Date().timeIntervalSince(lastStatusRefreshDate) < 8.0 {
+            return
+        }
         isLoading = true
         if attempt == 0 { errorMessage = nil }
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 let st = try HelperBridge.shared.fetchStatus()
+                if let enc = try? JSONEncoder().encode(st) {
+                    UserDefaults.standard.set(enc, forKey: Self.cachedStatusKey)
+                }
                 DispatchQueue.main.async {
+                    self.lastStatusRefreshDate = Date()
                     self.status = st
                     self.tweaks = st.tweaks
                     self.savedTweaks = st.tweaks
@@ -211,15 +206,17 @@ final class AppState: ObservableObject {
                     self.reportAppOpenIfNeeded(st)
                 }
             } catch {
-                if attempt < 3 {
-                    let delay = attempt == 0 ? 0.4 : (attempt == 1 ? 1.0 : 2.0)
+                if attempt < 2 {
+                    let delay = attempt == 0 ? 0.5 : 1.2
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                        self.refreshStatus(attempt: attempt + 1)
+                        self.refreshStatus(attempt: attempt + 1, force: true)
                     }
                     return
                 }
                 DispatchQueue.main.async {
-                    self.errorMessage = error.localizedDescription
+                    if self.status == nil {
+                        self.errorMessage = error.localizedDescription
+                    }
                     self.isLoading = false
                 }
             }
@@ -365,18 +362,21 @@ final class AppState: ObservableObject {
                     self.infoBanner = "Installing update..."
                 }
                 DispatchQueue.global(qos: .userInitiated).async {
-                    let res = HelperBridge.shared.selfUpdate(zipPath: localUrl.path)
+                    UserDefaults.standard.set(stamp, forKey: Self.appliedAssetKey)
+                    UserDefaults.standard.synchronize()
+                    let res = HelperBridge.shared.selfUpdate(zipPath: localUrl.path, autoRelaunch: true)
                     try? FileManager.default.removeItem(at: localUrl)
                     DispatchQueue.main.async {
                         if res.ok {
-                            UserDefaults.standard.set(stamp, forKey: Self.appliedAssetKey)
-                            UserDefaults.standard.synchronize()
                             self.isUpdatingApp = false
                             self.pendingRestartVersion = release.tagName
-                            self.updateStatusText = "Update \(release.tagName) installed."
-                            self.infoBanner = "Update \(release.tagName) installed. Restart the app to apply it."
-                            self.showRestartAlert = true
+                            self.updateStatusText = "Update \(release.tagName) installed. Reopening..."
+                            self.infoBanner = "Update \(release.tagName) installed. Reopening..."
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                                exit(0)
+                            }
                         } else {
+                            UserDefaults.standard.removeObject(forKey: Self.appliedAssetKey)
                             self.isUpdatingApp = false
                             self.updateStatusText = nil
                             self.infoBanner = nil
@@ -396,44 +396,41 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(clean, forKey: Self.senderNameKey)
     }
 
-    func requestNotificationPermission() {
-        let center = UNUserNotificationCenter.current()
-        notifDelegate.onOpenMessages = { [weak self] in
-            self?.latestUnreadReply = nil
-            self?.shouldOpenMessagesTab = true
-        }
-        center.delegate = notifDelegate
-        guard !notifPermissionRequested else { return }
-        notifPermissionRequested = true
-        if UserDefaults.standard.bool(forKey: Self.notifPromptedKey) {
-            return
-        }
-        center.getNotificationSettings { settings in
-            if settings.authorizationStatus == .notDetermined {
-                UserDefaults.standard.set(true, forKey: Self.notifPromptedKey)
-                center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
-            } else {
-                UserDefaults.standard.set(true, forKey: Self.notifPromptedKey)
-            }
+    func dismissBroadcastNotification(_ n: BroadcastNotification) {
+        var dismissed = Set(UserDefaults.standard.array(forKey: Self.dismissedBroadcastIdsKey) as? [Int] ?? [])
+        dismissed.insert(n.id)
+        let trimmed = Array(dismissed).sorted().suffix(100)
+        UserDefaults.standard.set(Array(trimmed), forKey: Self.dismissedBroadcastIdsKey)
+        if activeBroadcastNotification?.id == n.id {
+            activeBroadcastNotification = broadcastNotifications.first { !dismissed.contains($0.id) }
         }
     }
 
-    private func setAppBadge(_ count: Int) {
-        let safe = max(0, count)
-        if #available(iOS 16.0, *) {
-            UNUserNotificationCenter.current().setBadgeCount(safe) { _ in }
+    func checkBroadcastNotifications() {
+        guard !isFetchingNotifications, let st = status, !st.deviceClientId.isEmpty else { return }
+        isFetchingNotifications = true
+        NetworkService.shared.fetchNotifications(
+            clientId: st.deviceClientId,
+            board: st.board,
+            productType: st.productType,
+            iosVersion: st.iosVersion
+        ) { result in
+            DispatchQueue.main.async {
+                self.isFetchingNotifications = false
+                guard case .success(let list) = result else { return }
+                self.broadcastNotifications = list
+                let dismissed = Set(UserDefaults.standard.array(forKey: Self.dismissedBroadcastIdsKey) as? [Int] ?? [])
+                self.activeBroadcastNotification = list.first { !dismissed.contains($0.id) }
+            }
         }
-        UIApplication.shared.applicationIconBadgeNumber = safe
     }
 
     private func handleDevReplyNotifications(items: [ChatItem], unreadCount: Int, peekOnly: Bool) {
         if peekOnly {
             self.unreadMessagesCount = unreadCount
-            self.setAppBadge(unreadCount)
         } else {
             self.unreadMessagesCount = 0
             self.latestUnreadReply = nil
-            self.setAppBadge(0)
         }
         let devItems = items.filter { $0.isDev && $0.msgId > 0 && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard let latest = devItems.last else { return }
@@ -444,26 +441,9 @@ final class AppState: ObservableObject {
             return
         }
         guard key != stored else { return }
-        if unreadCount > 0 || !self.isOnMessagesTab {
-            UserDefaults.standard.set(key, forKey: Self.lastNotifiedDevKey)
-            let preview = latest.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !self.isOnMessagesTab {
-                self.latestUnreadReply = latest
-            }
-            let content = UNMutableNotificationContent()
-            content.title = "yigitzra1n"
-            content.subtitle = "New message from Yigit"
-            content.body = String(preview.prefix(180))
-            content.sound = .default
-            content.badge = NSNumber(value: max(1, unreadCount))
-            let req = UNNotificationRequest(
-                identifier: "yg-reply-\(latest.uid)-\(latest.ts)",
-                content: content,
-                trigger: UNTimeIntervalNotificationTrigger(timeInterval: 0.2, repeats: false)
-            )
-            UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
-        } else {
-            UserDefaults.standard.set(key, forKey: Self.lastNotifiedDevKey)
+        UserDefaults.standard.set(key, forKey: Self.lastNotifiedDevKey)
+        if (unreadCount > 0 || !self.isOnMessagesTab) && !self.isOnMessagesTab {
+            self.latestUnreadReply = latest
         }
     }
 

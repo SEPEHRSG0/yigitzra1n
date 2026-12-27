@@ -4,6 +4,7 @@ import Darwin
 final class HelperBridge {
     static let shared = HelperBridge()
     private let helperPath = "/Applications/yigitzra1n.app/yigitzra1n-helper"
+    private let execLock = NSLock()
 
     struct RawExecResult {
         let code: Int32
@@ -12,6 +13,8 @@ final class HelperBridge {
     }
 
     func run(_ args: [String], timeoutSeconds: Double = 20.0) -> RawExecResult {
+        execLock.lock()
+        defer { execLock.unlock() }
         var outPipe: [Int32] = [0, 0]
         var errPipe: [Int32] = [0, 0]
         guard pipe(&outPipe) == 0 else {
@@ -218,9 +221,10 @@ final class HelperBridge {
         _ = run(withBackboard ? ["respring", "backboard"] : ["respring"])
     }
 
-    func selfUpdate(zipPath: String, expectedSha: String = "") -> HelperResult {
+    func selfUpdate(zipPath: String, expectedSha: String = "", autoRelaunch: Bool = false) -> HelperResult {
         var args = ["self-update", zipPath]
         if !expectedSha.isEmpty { args.append(expectedSha) }
+        if autoRelaunch { args.append("relaunch") }
         let r = run(args, timeoutSeconds: 45.0)
         if let hr = try? JSONDecoder().decode(HelperResult.self, from: r.stdout) {
             return hr

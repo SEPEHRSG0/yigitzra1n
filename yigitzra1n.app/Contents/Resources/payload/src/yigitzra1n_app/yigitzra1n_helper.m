@@ -84,23 +84,27 @@ static int query_ct_sim_present(void) {
 }
 
 static BOOL read_has_sim(void) {
-    int ct = query_ct_sim_present();
-    if (ct >= 0) {
+    NSString *txt = [NSString stringWithContentsOfFile:@YG_SIM_STATE_PATH encoding:NSUTF8StringEncoding error:nil];
+    if (txt.length > 0) {
+        NSString *trim = [txt stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if ([trim isEqualToString:@"1"]) return YES;
+        if ([trim isEqualToString:@"0"]) return NO;
+    }
+    __block int ct = -1;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        ct = query_ct_sim_present();
+        dispatch_semaphore_signal(sem);
+    });
+    if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC))) == 0 && ct >= 0) {
         BOOL present = (ct == 1);
         if (geteuid() == 0) {
             NSString *want = present ? @"1\n" : @"0\n";
-            NSString *cur = [NSString stringWithContentsOfFile:@YG_SIM_STATE_PATH encoding:NSUTF8StringEncoding error:nil];
-            if (![cur isEqualToString:want]) {
-                [want writeToFile:@YG_SIM_STATE_PATH atomically:YES encoding:NSUTF8StringEncoding error:nil];
-                chown(YG_SIM_STATE_PATH, 501, 501);
-                chmod(YG_SIM_STATE_PATH, 0644);
-            }
+            [want writeToFile:@YG_SIM_STATE_PATH atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            chown(YG_SIM_STATE_PATH, 501, 501);
+            chmod(YG_SIM_STATE_PATH, 0644);
         }
         return present;
-    }
-    NSString *txt = [NSString stringWithContentsOfFile:@YG_SIM_STATE_PATH encoding:NSUTF8StringEncoding error:nil];
-    if (txt.length > 0) {
-        return [[txt stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] isEqualToString:@"1"];
     }
     return NO;
 }
@@ -806,27 +810,52 @@ static NSDictionary *read_posterboard_status(void) {
 
 static BOOL file_contains_ascii(NSString *path, const char *needle) {
     if (!path.length || !needle || !needle[0]) return NO;
+    size_t nlen = strlen(needle);
+    int fd = open(path.UTF8String, O_RDONLY);
+    if (fd >= 0) {
+        uint8_t hdr[65536];
+        ssize_t got = pread(fd, hdr, sizeof(hdr), 0);
+        close(fd);
+        if (got >= (ssize_t)nlen && memmem(hdr, (size_t)got, needle, nlen) != NULL) {
+            return YES;
+        }
+        if (got >= 4 && memcmp(hdr, "\xcf\xfa\xed\xfe", 4) == 0 && strstr(needle, ".dylib") != NULL) {
+            return NO;
+        }
+    }
     NSData *d = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:nil];
     if (!d || d.length == 0) return NO;
-    return memmem(d.bytes, d.length, needle, strlen(needle)) != NULL;
+    return memmem(d.bytes, d.length, needle, nlen) != NULL;
 }
 
 static BOOL check_virtualaudio_vspd_patched(void) {
+    static int cached = -1;
+    if (cached >= 0) return cached == 1;
+    int fd = open("/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio", O_RDONLY);
+    if (fd >= 0) {
+        uint32_t words[3] = {0, 0, 0};
+        ssize_t got = pread(fd, words, sizeof(words), 0x1c4ba4);
+        close(fd);
+        if (got == (ssize_t)sizeof(words) &&
+            words[0] == 0x6B0D023FU && words[1] == 0x7A5F0164U && words[2] == 0x1A801140U) {
+            cached = 1;
+            return YES;
+        }
+    }
     NSData *d = [NSData dataWithContentsOfFile:@"/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio"
                                        options:NSDataReadingMappedIfSafe error:nil];
-    if (!d || d.length < 0x1c4bb0) return NO;
+    if (!d || d.length < 0x1c4bb0) {
+        cached = 0;
+        return NO;
+    }
     const uint8_t *b = (const uint8_t *)d.bytes;
-    uint32_t prevW = 0, curW = 0, nextW = 0;
-    memcpy(&prevW, b + 0x1c4ba4, 4);
-    memcpy(&curW,  b + 0x1c4ba8, 4);
-    memcpy(&nextW, b + 0x1c4bac, 4);
-    if (prevW == 0x6B0D023FU && curW == 0x7A5F0164U && nextW == 0x1A801140U) return YES;
     static const uint8_t sig[12] = {
         0x3F, 0x02, 0x0D, 0x6B,
         0x64, 0x01, 0x5F, 0x7A,
         0x40, 0x11, 0x80, 0x1A
     };
-    return memmem(b, d.length, sig, sizeof(sig)) != NULL;
+    cached = (memmem(b, d.length, sig, sizeof(sig)) != NULL) ? 1 : 0;
+    return cached == 1;
 }
 
 static BOOL check_vpv4_d20_tunings_exist(void) {
@@ -840,6 +869,8 @@ static BOOL check_vpv4_d20_tunings_exist(void) {
 }
 
 static BOOL check_jetsam_stability_applied(void) {
+    static int cached = -1;
+    if (cached >= 0) return cached == 1;
     NSArray<NSString *> *cands = @[
         @"/System/Library/LaunchDaemons/com.apple.jetsamproperties.N71.plist",
         @"/System/Library/LaunchDaemons/com.apple.jetsamproperties.N71m.plist",
@@ -855,9 +886,11 @@ static BOOL check_jetsam_stability_applied(void) {
         NSDictionary *dOvr = [v4 isKindOfClass:[NSDictionary class]] ? v4[@"Daemon"][@"Override"] : nil;
         NSDictionary *tp = [dOvr isKindOfClass:[NSDictionary class]] ? dOvr[@"com.apple.security.TrustedPeersHelper"] : nil;
         if (![tp isKindOfClass:[NSDictionary class]] || [tp[@"ActiveSoftMemoryLimit"] integerValue] < 32) {
+            cached = 0;
             return NO;
         }
     }
+    cached = foundAny ? 1 : 0;
     return foundAny;
 }
 
@@ -961,6 +994,67 @@ static NSDictionary *read_hardware_telemetry(void) {
     return tel;
 }
 
+static BOOL a10_d101_camera_needs_fix(void) {
+    NSString *p = @"/System/Library/PrivateFrameworks/CMCapture.framework/D101/AVCaptureSession.plist";
+    if (access(p.UTF8String, R_OK) != 0) return NO;
+    NSDictionary *d = read_plist_dict(p);
+    NSArray *devs = [d[@"AVCaptureDevices"] isKindOfClass:[NSArray class]] ? d[@"AVCaptureDevices"] : nil;
+    for (id item in devs) {
+        if (![item isKindOfClass:[NSDictionary class]]) continue;
+        NSString *uname = [item[@"uniqueName"] isKindOfClass:[NSString class]] ? item[@"uniqueName"] : @"";
+        if ([uname isEqualToString:@"Back Camera"]) {
+            NSInteger scheme = [item[@"stillImageNoiseReductionAndFusionScheme"] integerValue];
+            if (scheme != 2) return YES;
+        }
+    }
+    return NO;
+}
+
+static BOOL patch_a10_d101_camera_plists(NSString **errOut) {
+    NSArray<NSString *> *paths = @[
+        @"/System/Library/PrivateFrameworks/CMCapture.framework/D101/AVCaptureSession.plist",
+        @"/System/Library/PrivateFrameworks/CMCapture.framework/J171/AVCaptureSession.plist",
+        @"/System/Library/PrivateFrameworks/CMCapture.framework/J172/AVCaptureSession.plist"
+    ];
+    BOOL anyPatched = NO;
+    for (NSString *p in paths) {
+        if (access(p.UTF8String, R_OK) != 0) continue;
+        NSMutableDictionary *d = read_plist_dict(p);
+        if (!d) continue;
+        NSArray *origDevs = [d[@"AVCaptureDevices"] isKindOfClass:[NSArray class]] ? d[@"AVCaptureDevices"] : nil;
+        if (!origDevs) continue;
+        NSMutableArray *newDevs = [NSMutableArray arrayWithCapacity:origDevs.count];
+        BOOL changed = NO;
+        for (id item in origDevs) {
+            if (![item isKindOfClass:[NSDictionary class]]) {
+                [newDevs addObject:item];
+                continue;
+            }
+            NSMutableDictionary *dev = [item mutableCopy];
+            NSString *uname = [dev[@"uniqueName"] isKindOfClass:[NSString class]] ? dev[@"uniqueName"] : @"";
+            if ([uname isEqualToString:@"Back Camera"] || [uname isEqualToString:@"Front Camera"]) {
+                if (![dev[@"stillImageNoiseReductionAndFusionScheme"] isEqual:@2]) {
+                    dev[@"stillImageNoiseReductionAndFusionScheme"] = @2;
+                    changed = YES;
+                }
+            }
+            [newDevs addObject:dev];
+        }
+        if (changed) {
+            d[@"AVCaptureDevices"] = newDevs;
+            if (!write_plist_atomic(d, p, 0, 0, 0644)) {
+                if (errOut) *errOut = [NSString stringWithFormat:@"Failed writing %@", p];
+                return NO;
+            }
+            anyPatched = YES;
+        }
+    }
+    if (anyPatched) {
+        run_killall_names(@[@"cameracaptured"]);
+    }
+    return YES;
+}
+
 static NSInteger compare_dot_versions(NSString *a, NSString *b);
 
 static NSDictionary *read_installed_patches(void) {
@@ -1029,6 +1123,11 @@ static NSDictionary *read_installed_patches(void) {
         if (a10Out[@"a10_jetsam_fix"] &&
             access("/System/Library/LaunchDaemons/com.apple.jetsamproperties.D111.plist", R_OK) != 0) {
             [a10Out removeObjectForKey:@"a10_jetsam_fix"];
+        }
+        if (a10_d101_camera_needs_fix()) {
+            [a10Out removeObjectForKey:@"a10_d101_camera_fix"];
+        } else if (!a10Out[@"a10_d101_camera_fix"]) {
+            a10Out[@"a10_d101_camera_fix"] = @"1.0.0";
         }
         NSArray<NSString *> *legacyN71Ids = @[
             @"sn2400_charger", @"sshd_launcher", @"sb_tweak", @"photos_poster_fix",
@@ -2643,7 +2742,9 @@ static NSString *sha256_file_hex(NSString *path) {
     return s;
 }
 
-static int cmd_self_update(NSString *zipPath, NSString *expectedSha) {
+static void spawn_detached_relaunch_app(void);
+
+static int cmd_self_update(NSString *zipPath, NSString *expectedSha, BOOL autoRelaunch) {
     if (expectedSha.length == 64) {
         NSString *got = sha256_file_hex(zipPath);
         if (!got || ![got.lowercaseString isEqualToString:expectedSha.lowercaseString]) {
@@ -2701,6 +2802,10 @@ static int cmd_self_update(NSString *zipPath, NSString *expectedSha) {
         run_tool(@"/var/jb/usr/bin/uicache", @[@"-p", dstApp]);
     }
     print_json(@{@"ok": @YES});
+    fflush(stdout);
+    if (autoRelaunch) {
+        spawn_detached_relaunch_app();
+    }
     return 0;
 }
 
@@ -4864,6 +4969,14 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 }
             } else if ([act isEqualToString:@"restart_thermalmonitord"]) {
                 run_killall_names(@[@"thermalmonitord"]);
+            } else if ([act isEqualToString:@"fix_a10_d101_camera"]) {
+                NSString *camErr = nil;
+                if (!patch_a10_d101_camera_plists(&camErr)) {
+                    [fm removeItemAtPath:tmpDir error:nil];
+                    ensure_rootfs_ro();
+                    print_json(@{@"ok": @NO, @"error": camErr ?: @"Failed patching D101 camera plists"});
+                    return 1;
+                }
             } else if ([act isEqualToString:@"restart_locationd"]) {
                 run_killall_names(@[@"locationd"]);
             } else if ([act isEqualToString:@"fix_sileo_perms"]) {
@@ -4942,36 +5055,83 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
     return 0;
 }
 
+static void launch_app_once(void) {
+    if (access("/var/jb/usr/bin/uiopen", X_OK) == 0) {
+        run_tool(@"/var/jb/usr/bin/uiopen", @[@"--bundleid", @"com.yigitzra1n.app"]);
+        return;
+    }
+    if (access("/usr/bin/uiopen", X_OK) == 0) {
+        run_tool(@"/usr/bin/uiopen", @[@"--bundleid", @"com.yigitzra1n.app"]);
+        return;
+    }
+    dlopen("/System/Library/Frameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_LAZY);
+    Class wsCls = objc_getClass("LSApplicationWorkspace");
+    if (wsCls) {
+        id ws = ((id (*)(id, SEL))objc_msgSend)(wsCls, sel_registerName("defaultWorkspace"));
+        if (ws) {
+            ((BOOL (*)(id, SEL, id))objc_msgSend)(ws, sel_registerName("openApplicationWithBundleID:"), @"com.yigitzra1n.app");
+        }
+    }
+}
+
+static BOOL is_yigitzra1n_running(void) {
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0 };
+    size_t sz = 0;
+    if (sysctl(mib, 4, NULL, &sz, NULL, 0) != 0 || sz == 0) return NO;
+    struct kinfo_proc *procs = (struct kinfo_proc *)malloc(sz);
+    if (!procs) return NO;
+    BOOL found = NO;
+    if (sysctl(mib, 4, procs, &sz, NULL, 0) == 0) {
+        size_t n = sz / sizeof(struct kinfo_proc);
+        for (size_t i = 0; i < n; i++) {
+            if (strcmp(procs[i].kp_proc.p_comm, "yigitzra1n") == 0) {
+                found = YES;
+                break;
+            }
+        }
+    }
+    free(procs);
+    return found;
+}
+
+static void spawn_detached_relaunch_app(void) {
+    pid_t p1 = fork();
+    if (p1 < 0) return;
+    if (p1 > 0) {
+        int st = 0;
+        while (waitpid(p1, &st, 0) < 0 && errno == EINTR) {}
+        return;
+    }
+    setsid();
+    pid_t p2 = fork();
+    if (p2 != 0) _exit(0);
+    int dn = open("/dev/null", O_RDWR);
+    if (dn >= 0) {
+        dup2(dn, STDIN_FILENO);
+        dup2(dn, STDOUT_FILENO);
+        dup2(dn, STDERR_FILENO);
+    }
+    for (int fd = 3; fd < 128; fd++) close(fd);
+    usleep(450000);
+    if (is_yigitzra1n_running()) {
+        run_killall_names(@[@"yigitzra1n"]);
+    }
+    for (int i = 0; i < 15 && is_yigitzra1n_running(); i++) {
+        usleep(100000);
+    }
+    usleep(650000);
+    launch_app_once();
+    usleep(1400000);
+    if (!is_yigitzra1n_running()) {
+        launch_app_once();
+    }
+    _exit(0);
+}
+
 static int cmd_relaunch(void) {
     print_json(@{@"ok": @YES});
     fflush(stdout);
-    pid_t pid = fork();
-    if (pid == 0) {
-        setsid();
-        int dn = open("/dev/null", O_RDWR);
-        if (dn >= 0) {
-            dup2(dn, STDIN_FILENO);
-            dup2(dn, STDOUT_FILENO);
-            dup2(dn, STDERR_FILENO);
-            if (dn > 2) close(dn);
-        }
-        usleep(300000);
-        run_killall_names(@[@"yigitzra1n"]);
-        usleep(350000);
-        if (access("/var/jb/usr/bin/uiopen", X_OK) == 0) {
-            run_tool(@"/var/jb/usr/bin/uiopen", @[@"--bundleid", @"com.yigitzra1n.app"]);
-        } else {
-            dlopen("/System/Library/Frameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_LAZY);
-            Class wsCls = objc_getClass("LSApplicationWorkspace");
-            if (wsCls) {
-                id ws = ((id (*)(id, SEL))objc_msgSend)(wsCls, sel_registerName("defaultWorkspace"));
-                if (ws) {
-                    ((BOOL (*)(id, SEL, id))objc_msgSend)(ws, sel_registerName("openApplicationWithBundleID:"), @"com.yigitzra1n.app");
-                }
-            }
-        }
-        _exit(0);
-    }
+    spawn_detached_relaunch_app();
     return 0;
 }
 
@@ -5005,8 +5165,19 @@ int main(int argc, char **argv) {
             BOOL withBB = (argc >= 3 && strcmp(argv[2], "backboard") == 0);
             return cmd_respring(withBB);
         } else if ([cmd isEqualToString:@"self-update"] && argc >= 3) {
-            NSString *sha = (argc >= 4) ? [NSString stringWithUTF8String:argv[3]] : @"";
-            return cmd_self_update([NSString stringWithUTF8String:argv[2]], sha);
+            NSString *sha = @"";
+            BOOL autoRelaunch = NO;
+            if (argc >= 4) {
+                if (strcmp(argv[3], "relaunch") == 0) {
+                    autoRelaunch = YES;
+                } else {
+                    sha = [NSString stringWithUTF8String:argv[3]];
+                }
+            }
+            if (argc >= 5 && strcmp(argv[4], "relaunch") == 0) {
+                autoRelaunch = YES;
+            }
+            return cmd_self_update([NSString stringWithUTF8String:argv[2]], sha, autoRelaunch);
         } else if ([cmd isEqualToString:@"crash-logs"]) {
             return cmd_crash_logs();
         } else if ([cmd isEqualToString:@"read-crash-log"] && argc >= 3) {

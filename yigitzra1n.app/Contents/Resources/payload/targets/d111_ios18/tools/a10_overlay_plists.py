@@ -79,10 +79,7 @@ def _name_device(device: dict, allow_dual_fusion: bool = True) -> None:
     if special:
         device.update(uniqueName=special, baseCaptureDeviceUniqueName="Back Camera")
         device.setdefault("visionDataDeliverySupported", False)
-        if allow_dual_fusion:
-            device.setdefault("stillImageNoiseReductionAndFusionScheme", 2)
-        elif device.get("stillImageNoiseReductionAndFusionScheme") == 2:
-            device["stillImageNoiseReductionAndFusionScheme"] = 1
+        device.setdefault("stillImageNoiseReductionAndFusionScheme", 2)
         _remove(device, ("deviceType", "baseCaptureDeviceUniqueID", "synchronizedStreamUniqueIDs"))
         return
     position = {1: "Back Camera", 2: "Front Camera"}.get(device.get("position"))
@@ -125,10 +122,14 @@ def convert_avcapture_plist(src_path: str, dst_path: str, dual_cam: bool | None 
             position == 1
             or unique_id == "com.apple.avfoundation.avcapturedevice.built-in_video:0"
         )
+        is_front = is_video and dev_type not in (3, 4) and (
+            position == 2
+            or unique_id == "com.apple.avfoundation.avcapturedevice.built-in_video:1"
+        )
         is_telephoto = is_video and dev_type == 3
         is_dual_virtual = is_video and dev_type == 4
         if has_dual:
-            if is_rear_wide or is_dual_virtual:
+            if is_rear_wide or is_front or is_dual_virtual:
                 device["stillImageNoiseReductionAndFusionScheme"] = 2
             if is_telephoto:
                 device["PortraitEffectsMatteMainImageDownscalingFactor"] = 2
@@ -136,13 +137,10 @@ def convert_avcapture_plist(src_path: str, dst_path: str, dual_cam: bool | None 
                 if isinstance(formats, dict) and isinstance(formats.get("12MP"), dict):
                     formats["12MP"].pop("StereoFusionSupported", None)
         else:
+            if is_rear_wide or is_front:
+                device["stillImageNoiseReductionAndFusionScheme"] = 2
             if is_rear_wide:
-                scheme = device.get("stillImageNoiseReductionAndFusionScheme")
-                if not isinstance(scheme, int) or scheme < 1 or scheme >= 2:
-                    device["stillImageNoiseReductionAndFusionScheme"] = 1
                 device.setdefault("needsPhotoTNR", False)
-            elif device.get("stillImageNoiseReductionAndFusionScheme") == 2:
-                device.pop("stillImageNoiseReductionAndFusionScheme", None)
             device.pop("StereoFusionSupported", None)
             for entry in _capture_formats(device):
                 entry.pop("StereoFusionSupported", None)

@@ -70,9 +70,11 @@ struct Yigitzra1nApp: App {
             .preferredColorScheme(.dark)
             .environmentObject(state)
             .onAppear {
-                state.requestNotificationPermission()
-                state.refreshStatus()
-                state.checkForAutoUpdate(force: true)
+                state.refreshStatus(force: true)
+                state.checkBroadcastNotifications()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    state.checkForAutoUpdate(force: true)
+                }
             }
             .onChange(of: selectedTab) { tab in
                 state.isOnMessagesTab = (tab == 4)
@@ -87,16 +89,18 @@ struct Yigitzra1nApp: App {
                 }
             }
             .onChange(of: state.status?.deviceClientId) { cid in
-                if let cid = cid, !cid.isEmpty, selectedTab != 4 {
-                    state.checkUnreadMessages()
+                if let cid = cid, !cid.isEmpty {
+                    state.checkBroadcastNotifications()
+                    if selectedTab != 4 {
+                        state.checkUnreadMessages()
+                    }
                 }
             }
             .onChange(of: scenePhase) { phase in
                 if phase == .active {
-                    if !state.isLoading {
-                        state.refreshStatus()
-                    }
+                    state.refreshStatus(force: false)
                     state.checkForAutoUpdate(force: false)
+                    state.checkBroadcastNotifications()
                     if selectedTab != 4 {
                         state.checkUnreadMessages()
                     }
@@ -107,8 +111,11 @@ struct Yigitzra1nApp: App {
                     try? await Task.sleep(nanoseconds: 30_000_000_000)
                     if Task.isCancelled { break }
                     await MainActor.run {
-                        if scenePhase == .active && selectedTab != 4 {
-                            state.checkUnreadMessages()
+                        if scenePhase == .active {
+                            state.checkBroadcastNotifications()
+                            if selectedTab != 4 {
+                                state.checkUnreadMessages()
+                            }
                         }
                     }
                 }
@@ -127,7 +134,9 @@ struct Yigitzra1nApp: App {
 
     @ViewBuilder
     private var topActionBanner: some View {
-        if let reply = state.latestUnreadReply, selectedTab != 4 {
+        if let note = state.activeBroadcastNotification {
+            noticeBanner(note)
+        } else if let reply = state.latestUnreadReply, selectedTab != 4 {
             bannerStrip(
                 icon: "bubble.left.and.bubble.right.fill",
                 tint: YGTheme.accent,
@@ -178,6 +187,43 @@ struct Yigitzra1nApp: App {
                 state.applyOtaPatch(patchId: "all")
             }
         }
+    }
+
+    private func noticeBanner(_ note: BroadcastNotification) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "info.circle.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(YGTheme.blue)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
+                if !note.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(note.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(YGTheme.primary)
+                }
+                Text(note.body)
+                    .font(.caption)
+                    .foregroundColor(YGTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 6)
+            Button {
+                YGHaptics.impact(.light)
+                state.dismissBroadcastNotification(note)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
+                    .foregroundColor(YGTheme.secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss notice")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(YGTheme.cardElevated)
+        .overlay(Rectangle().frame(height: 0.5).foregroundColor(YGTheme.border), alignment: .bottom)
     }
 
     private func bannerStrip(

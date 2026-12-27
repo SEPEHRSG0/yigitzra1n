@@ -91,6 +91,7 @@ TELEMETRY_MSG_URL = os.environ.get("YIGITZRA1N_MESSAGE_URL", "https://telemetry.
 TELEMETRY_MSGS_URL = os.environ.get("YIGITZRA1N_MESSAGES_URL", "https://telemetry.yigitz.com/v1/messages")
 TELEMETRY_MSG_FILE_URL = os.environ.get("YIGITZRA1N_MESSAGE_FILE_URL", "https://telemetry.yigitz.com/v1/message_file")
 TELEMETRY_MSG_ATTACH_URL = os.environ.get("YIGITZRA1N_MESSAGE_ATTACH_URL", "https://telemetry.yigitz.com/v1/message_attachment")
+TELEMETRY_NOTIFS_URL = os.environ.get("YIGITZRA1N_NOTIFICATIONS_URL", "https://telemetry.yigitz.com/v1/notifications")
 
 IMAGE_ATTACH_EXTS = {
     ".png": "image/png",
@@ -1377,6 +1378,38 @@ def make_handler(state: BridgeState, ui_dir: Path):
                 nm = str(data.get("name") or "").strip()[:40]
                 save_sender_name(nm)
                 self._send_json(200, {"ok": True, "sender_name": nm})
+                return
+
+            if path == "/api/notifications":
+                cid = derive_client_id()
+                if not cid:
+                    self._send_json(400, {"ok": False, "error": "Could not derive client_id"})
+                    return
+                req_obj = {
+                    "client_id": cid,
+                    "board": str(data.get("board") or "").strip()[:32],
+                    "product_type": str(data.get("product_type") or "").strip()[:32],
+                    "ios_version": str(data.get("ios_version") or "").strip()[:32],
+                    "platform": "desktop",
+                    "tool_version": f"gui-{read_version(state.root_dir)}",
+                }
+                try:
+                    req = urllib.request.Request(
+                        TELEMETRY_NOTIFS_URL,
+                        data=json.dumps(req_obj).encode("utf-8"),
+                        headers={
+                            "Content-Type": "application/json",
+                            "User-Agent": f"yigitzra1n-gui/{read_version(state.root_dir)}",
+                        },
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=10) as resp:
+                        body = json.loads(resp.read().decode("utf-8"))
+                    self._send_json(200, body)
+                except urllib.error.HTTPError as e:
+                    self._send_json(e.code, {"ok": False, "error": f"HTTP {e.code}"})
+                except Exception as exc:
+                    self._send_json(502, {"ok": False, "error": str(exc)})
                 return
 
             if path == "/api/messages":

@@ -8,6 +8,7 @@ final class NetworkService {
     private let messageURL = URL(string: "https://telemetry.yigitz.com/v1/message")!
     private let messagesURL = URL(string: "https://telemetry.yigitz.com/v1/messages")!
     private let messageFileURL = URL(string: "https://telemetry.yigitz.com/v1/message_file")!
+    private let notificationsURL = URL(string: "https://telemetry.yigitz.com/v1/notifications")!
 
     func fetchReleases(completion: @escaping (Result<[GitHubRelease], Error>) -> Void) {
         var req = URLRequest(url: releasesURL)
@@ -241,6 +242,45 @@ final class NetworkService {
         ]
         req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
         URLSession.shared.dataTask(with: req) { _, _, _ in }.resume()
+    }
+
+    func fetchNotifications(
+        clientId: String,
+        board: String,
+        productType: String,
+        iosVersion: String,
+        completion: @escaping (Result<[BroadcastNotification], Error>) -> Void
+    ) {
+        var req = URLRequest(url: notificationsURL)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 10
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("yigitzra1n-ios-app/\(YIGITZRA1N_APP_VERSION)", forHTTPHeaderField: "User-Agent")
+        let payload: [String: Any] = [
+            "client_id": clientId,
+            "board": board,
+            "product_type": productType,
+            "ios_version": iosVersion,
+            "tool_version": "app-\(YIGITZRA1N_APP_VERSION)"
+        ]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            if let err = err {
+                completion(.failure(err))
+                return
+            }
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard code == 200, let data = data else {
+                completion(.failure(NSError(domain: "net", code: code, userInfo: [NSLocalizedDescriptionKey: "HTTP \(code)"])))
+                return
+            }
+            do {
+                let parsed = try JSONDecoder().decode(BroadcastNotificationsResponse.self, from: data)
+                completion(.success(parsed.notifications ?? []))
+            } catch {
+                completion(.failure(error))
+            }
+        }.resume()
     }
 
     func fetchOtaManifest(from urlString: String, completion: @escaping (Result<OtaManifest, Error>) -> Void) {

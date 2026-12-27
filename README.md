@@ -1,8 +1,8 @@
-# yigitzra1n v5.4.9
+# yigitzra1n v5.4.10
 
 **iOS 16.7.16 for iPhone 6s and iOS 18.7.12 for iPhone 7 Plus & iPhone 7 — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
-> [English](#whats-new-in-v549) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v5410) · [Türkçe](#türkçe)
 
 <img src="docs/devices.jpg" alt="iPhone 6s running iOS 16.7.16 and iPhone 7 Plus running iOS 18.7.12 with yigitzra1n" width="480" />
 
@@ -13,7 +13,14 @@ I built yigitzra1n to install and tethered-boot newer iOS releases on devices Ap
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
-## What's new in v5.4.9
+## What's new in v5.4.10
+
+- **Fixed iPhone 7 (`D101AP`, `iPhone9,3`) `cameracaptured` crash (`a10_d101_camera_fix` v1.0.0):** Single-camera iPhone 7 previously inherited `stillImageNoiseReductionAndFusionScheme = 1`, which made iOS 18 `CMCapture` instantiate legacy `BWSISNode` without `StillImageStabilization` keys and abort (`-[BWGraph addNode:error:]`). Set `stillImageNoiseReductionAndFusionScheme = 2` (matching single-camera A10 iPad 7 `J171` GNR) for both Back and Front cameras in `a10_overlay_plists.py` and shipped an on-device OTA fix (`fix_a10_d101_camera`) in `yigitzra1n-helper`.
+- **iPhone 6s `yigitzra1n.app` instant startup & self-update auto-relaunch:** Eliminated cold startup stalls and Jetsam pressure on 6s (`0.18–0.32 s` helper status instead of `36 s` CoreTelephony XPC hang) by replacing full binary scans with 64 KB header reads, reading cached SIM state before `CTSIMSupportGetSIMStatus` (with a 1.5 s GCD timeout), serializing `HelperBridge`, and loading cached `DeviceStatus` immediately on launch. App self-updates now cleanly relaunch `yigitzra1n.app` via detached `uiopen`.
+- **Fixed iPhone 6s `X Gestures` Lock Screen date/time collision & status bar icon scaling (`sb_tweak` v5.4.10):** Added `CSProminentLayoutController` 667pt layout spacing overrides so the Lock Screen date no longer collides with the clock when `X Gestures` is enabled, and switched `_UIStatusBarVisualProvider_DynamicSplit` on 6s to Apple's native `@2x` split icon sizes (`normalIconSize = 5`, `expandedIconSize = 11`) while clamping `updateDisplayItem:toDynamicallyHidden:scale:` to `1.0` so status bar icons never shrink randomly.
+- **In-app dismissible notice banner (iOS & Desktop GUI):** Removed all OS/local push notifications and notification permission prompts; replaced them with a clean, dismissible (`×`) top notice bar in both `yigitzra1n.app` and the Desktop App.
+
+### Earlier in v5.4.9
 
 - **Fixed in-app status bar right-shift on iPhone 7 / 7 Plus (iOS 18.7.12) with Compact Dynamic Island:** When entering any app, SpringBoard's `SBMainSwitcherWindow` passed an asymmetric `avoidanceFrame` with an extra `26 pt` trailing reservation (`162.15 pt, w=119.6 pt` in `414 pt` space), pushing the signal/Wi-Fi/battery icons `+15 pt` toward the right edge while leaving the Home Screen centered. `libyigitzra1n_sb.dylib` now normalizes this asymmetric switcher `avoidanceFrame` cleanly inside SpringBoard (`avoidanceFrame` & `setAvoidanceFrame:`), preserving expanded Live Activities and injecting zero code into third-party apps.
 
@@ -214,7 +221,14 @@ Apple'ın iOS 15'ten sonra desteğini kestiği cihazlara güncel iOS sürümleri
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
-## v5.4.9 ile neler yeni?
+## v5.4.10 ile neler yeni?
+
+- **iPhone 7 (`D101AP`, `iPhone9,3`) `cameracaptured` çökmesi düzeltildi (`a10_d101_camera_fix` v1.0.0):** Tek kameralı iPhone 7'de `stillImageNoiseReductionAndFusionScheme = 1` kaldığı için iOS 18 `CMCapture` eski `BWSISNode` düğümünü oluşturmaya çalışıp `nil` düğüm hatasıyla çöküyordu (`-[BWGraph addNode:error:]`). Hem `a10_overlay_plists.py` içinde hem de cihaz içi OTA yamasında (`fix_a10_d101_camera`) arka ve ön kamera `stillImageNoiseReductionAndFusionScheme = 2` (tek kameralı A10 `J171` GNR) olarak ayarlandı.
+- **iPhone 6s `yigitzra1n.app` hızlı açılış ve güncelleme sonrası otomatik yeniden açılma:** `CommCenter`/`mediaserverd` tam dosya taramaları 64 KB başlık okumasına indirildi, `read_has_sim()` önce önbellekli SIM dosyasını okuyacak (ve 1.5 sn zaman aşımı koyacak) şekilde düzeltildi (`36 sn -> 0.2 sn`), `HelperBridge` seri hale getirildi ve son cihaz durumu açılışta anında gösteriliyor. Uygulama içi güncellemeden sonra `yigitzra1n.app` arka planda `uiopen` ile otomatik tekrar açılıyor.
+- **iPhone 6s `X Gestures` kilit ekranı tarih/saat çakışması ve status bar boyutu düzeltildi (`sb_tweak` v5.4.10):** 667pt ekranlarda `CSProminentLayoutController` tarih/saat üst boşlukları düzeltildi; 6s'te `_UIStatusBarVisualProvider_DynamicSplit` yerel `@2x` simge boyutuna (`normalIconSize = 5`, `expandedIconSize = 11`) çekildi ve `updateDisplayItem:toDynamicallyHidden:scale:` küçültmesi `1.0` değerine sabitlendi.
+- **Uygulama içi üst not şeridi (iOS ve Masaüstü GUI):** Tüm push bildirim kodları ve bildirim izin istekleri kaldırıldı; yerine hem `yigitzra1n.app` hem de masaüstü uygulamasının en üstünde çarpıyla (`×`) kapatılabilen temiz not şeridi eklendi.
+
+### v5.4.9 ile gelenler
 
 - **iPhone 7 / 7 Plus (iOS 18.7.12) uygulama içi sağ status bar kayması düzeltildi:** Kompakt Dynamic Island açıkken herhangi bir uygulamaya girildiğinde SpringBoard'un `SBMainSwitcherWindow` penceresi asimetrik olarak sağa fazladan `26 pt` genişletilmiş `avoidanceFrame` (`162.15 pt, w=119.6 pt`) gönderdiği için sinyal/Wi-Fi/pil simgeleri `+15 pt` sağ kenara itiliyordu. `libyigitzra1n_sb.dylib` artık bu asimetrik switcher `avoidanceFrame` değerini yalnızca SpringBoard içinde normalize ediyor; genişleyen canlı etkinlikler korunuyor ve üçüncü parti uygulamalara hiçbir dylib enjekte edilmiyor.
 

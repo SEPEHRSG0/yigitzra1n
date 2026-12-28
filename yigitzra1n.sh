@@ -1323,7 +1323,7 @@ cmd_prepare() {
     --board n71ap \
     --out "$BUILD_DIR/DeviceTree.n71ap.im4p" \
     --out-ramdisk "$BUILD_DIR/DeviceTree.n71ap_ramdisk.im4p"
-  printf 'n71_j71_v4_s2r_display_sn2400\n' > "$BUILD_DIR/.n71ap_dt_rev"
+  printf 'n71_j71_v5_s2r_display_sn2400_usbchg\n' > "$BUILD_DIR/.n71ap_dt_rev"
 
   TELEMETRY_STEP="PREPARE_6_RAMDISK"
   echo ">>> [yigitzra1n 6/7] Building Restore & SSH RamDisks..."
@@ -1417,7 +1417,7 @@ ensure_patched_kernel() {
 
 ensure_n71ap_devicetree() {
   local rev_file="$BUILD_DIR/.n71ap_dt_rev"
-  local want_rev="n71_j71_v4_s2r_display_sn2400"
+  local want_rev="n71_j71_v5_s2r_display_sn2400_usbchg"
   local cur_rev=""
   [[ -f "$rev_file" ]] && cur_rev="$(tr -d '[:space:]' < "$rev_file" 2>/dev/null || true)"
   if [[ ! -f "$BUILD_DIR/DeviceTree.n71map.im4p" || ! -f "$BUILD_DIR/DeviceTree.n71ap.im4p" || "$cur_rev" != "$want_rev" ]]; then
@@ -2925,7 +2925,7 @@ cmd_patch() {
         --board n71ap \
         --out "$BUILD_DIR/DeviceTree.n71ap.im4p" \
         --out-ramdisk "$BUILD_DIR/DeviceTree.n71ap_ramdisk.im4p"
-      printf 'n71_j71_v4_s2r_display_sn2400\n' > "$BUILD_DIR/.n71ap_dt_rev"
+      printf 'n71_j71_v5_s2r_display_sn2400_usbchg\n' > "$BUILD_DIR/.n71ap_dt_rev"
 
       if [[ -d "$BUILD_DIR/hybrid_ipsw" ]]; then
         cp -f "$BUILD_DIR/kernelcache.release.n71.im4p" "$BUILD_DIR/hybrid_ipsw/kernelcache.release.n71"

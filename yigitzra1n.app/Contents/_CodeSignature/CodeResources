@@ -14,11 +14,11 @@
 		</data>
 		<key>Resources/payload/README.md</key>
 		<data>
-		x3cXCbjvltlgAl3x+VgVwDs3g1o=
+		HJrQH9h7MuqdzyoZlf5kMLQh6+M=
 		</data>
 		<key>Resources/payload/VERSION</key>
 		<data>
-		3CpnHOgGD7VTZ0K+ZBhPjIT2PZw=
+		+Sn6YpzGDlpeP1t0ZUjP5NyGQjA=
 		</data>
 		<key>Resources/payload/config/firmware_urls.env</key>
 		<data>
@@ -102,7 +102,7 @@
 		</data>
 		<key>Resources/payload/scripts/04_build_dtree.py</key>
 		<data>
-		BgjtkQK3xIyp3pNf0+CiGRCcT4g=
+		cgc4HT5NKg0+3xCxw+M4UxT3syY=
 		</data>
 		<key>Resources/payload/scripts/05_build_ramdisk.py</key>
 		<data>
@@ -122,7 +122,7 @@
 		</data>
 		<key>Resources/payload/scripts/build_ota_release.py</key>
 		<data>
-		B/ITJoCT/8vJHFjgqfVywLkWuug=
+		IDP6QPNQbN4KTt+9PF2iawvThYU=
 		</data>
 		<key>Resources/payload/scripts/build_statusbar_overrides.py</key>
 		<data>
@@ -198,7 +198,7 @@
 		</data>
 		<key>Resources/payload/scripts/patch_pmu.py</key>
 		<data>
-		mHBNgjRQPVhp8bSJWIvIXArDNW0=
+		4wqr4K1WgAC1OVP3NDnLnOl99eY=
 		</data>
 		<key>Resources/payload/scripts/patch_thermal_plist.py</key>
 		<data>
@@ -446,7 +446,7 @@
 		</data>
 		<key>Resources/payload/src/yigitzra1n_app/yigitzra1n_helper.m</key>
 		<data>
-		Ie3dldATN/4kjUBuU2zdh0uK9UU=
+		kh4NWpSGU2sEr530j7hVIZZm9GE=
 		</data>
 		<key>Resources/payload/src/yigitzra1n_givemeroot.c</key>
 		<data>
@@ -634,7 +634,7 @@
 		</data>
 		<key>Resources/payload/yigitzra1n.sh</key>
 		<data>
-		jghMVJo0ogaxhWOja/b+5ey21ck=
+		P4SBO4VgWE0Arh0QoQ6eznbP5F4=
 		</data>
 	</dict>
 	<key>files2</key>
@@ -657,14 +657,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			JswPbEVaj5nxP1Eq7ER9+Y9s2oPWrgbkewmm3g2e5+s=
+			9niHwGfgdkLy36Yi+qKlzvKjLBZMfwS5kb56P+PVnqg=
 			</data>
 		</dict>
 		<key>Resources/payload/VERSION</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			JkDpkHuJ2GKqSvfldM9QDWgRCxZvQhIhH2DRtEZL49U=
+			bTpnXwMNw0nlw3l4uHqD+NigU80sgcs5Tj8fRNxl24E=
 			</data>
 		</dict>
 		<key>Resources/payload/config/firmware_urls.env</key>
@@ -811,7 +811,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			q7qC5e6mWmzDPkXzln9Wiz4uhb5TkYlw0dndqnqEhoU=
+			0DyvaI0NLYuQ8UaAMmoADkldvskDcoSKUJynlkT2BL8=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/05_build_ramdisk.py</key>
@@ -846,7 +846,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			rKsqPTDYJG86cIYhHzQ/5oN0HI2X92tpykEdosNIyP0=
+			l4sufowBre6QG9oLJpIWAj/OBHsfiuQ0hxKuVVTWnBQ=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/build_statusbar_overrides.py</key>
@@ -979,7 +979,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			AVNKKJYfgUz4u98Sc/AYxCEtb5N9iw+dHrLXYhsG+xg=
+			yT+DpxGO1FKdwItr1Hha652k5FoTJELyYvsqITwzmnQ=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/patch_thermal_plist.py</key>
@@ -1413,7 +1413,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			0wcJk0iC6pAxOimsmePjSeZdmECEbvVSin8U39pR7yY=
+			cdoOQZgINPyh7Opuiv8RnlAGhfPzCIRzQePY7S57T+Q=
 			</data>
 		</dict>
 		<key>Resources/payload/src/yigitzra1n_givemeroot.c</key>
@@ -1742,7 +1742,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			C3mJmYCpc/wtTwePqbn0SaG1xnOr6O273KbBTjx9cDE=
+			3tzG91Z+Jfu7S8CVWh2cRZH67ZKAhj3d/C9ScR/DfrY=
 			</data>
 		</dict>
 	</dict>

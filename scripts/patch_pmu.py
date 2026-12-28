@@ -51,7 +51,8 @@ VIRTUALAUDIO_BAK = "/usr/local/share/backups/VirtualAudio.orig"
 VIRTUALAUDIO_BID = "com.apple.audio.CoreAudio.VirtualAudio"
 
 PATCH_VERSIONS: dict[str, str] = {
-    "pmu_kernel_dt": "2.5.0",
+    "pmu_kernel_dt": "2.6.0",
+    "usb_charger_dt_fix": "1.0.0",
     "thermal_relief": "2.0",
     "sshd_launcher": "7.5",
     "sileo_dpkg_krw0": "1.0",
@@ -222,6 +223,10 @@ def verify_v22_dt_im4p(path: Path) -> tuple[bytes, str]:
         raise RuntimeError(f"DeviceTree missing restored wlan function-reg_on: {path}")
     if b"function-mesa_pwr\x00" in dec or b"function-mesa_pwr1v8\x00" in dec:
         raise RuntimeError(f"DeviceTree still enables mesa power rails: {path}")
+    if b"disable-charger-detect\x00" in dec:
+        raise RuntimeError(f"DeviceTree still disables USB charger detect: {path}")
+    if b"function-usb_500_100\x00" not in dec:
+        raise RuntimeError(f"DeviceTree missing restored function-usb_500_100: {path}")
     return raw, sha256_bytes(dec)
 
 def ssh_run(host: str, pw: str, opts: list[str], cmd: str, timeout: int = 30) -> subprocess.CompletedProcess:
@@ -1691,8 +1696,11 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
                     applied_names.append("pmu_kernel_dt")
                     print(f"  [+] pmu_kernel_dt v{PATCH_VERSIONS['pmu_kernel_dt']}: installed kernelcache ({new_kc_sha[:16]}) & DeviceTree ({new_dt_sha[:16]})")
             record_patch("pmu_kernel_dt")
+            record_patch("usb_charger_dt_fix")
         else:
             skipped_names.append("pmu_kernel_dt")
+            if plan.get("usb_charger_dt_fix", (False,))[0]:
+                record_patch("usb_charger_dt_fix")
 
         # Existing thermal_relief 2.0 installations may still have the old opt-out.
         if plan["thermal_relief"][0] or plan["sn2400_charger"][0]:

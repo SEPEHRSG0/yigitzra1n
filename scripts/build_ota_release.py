@@ -580,6 +580,18 @@ def main() -> None:
             "files/ygr_sudo_shim": extras["ygr_sudo_shim"],
         }
 
+        dt_n71map_src = root / "build/ota_dt/DeviceTree.n71map.im4p"
+        dt_n71ap_src = root / "build/ota_dt/DeviceTree.n71ap.im4p"
+        if not dt_n71map_src.is_file():
+            dt_n71map_src = root / "build/DeviceTree.n71map.im4p"
+        if not dt_n71ap_src.is_file():
+            dt_n71ap_src = root / "build/DeviceTree.n71ap.im4p"
+        if dt_n71map_src.is_file() and dt_n71ap_src.is_file():
+            patch_pmu.verify_v22_dt_im4p(dt_n71map_src)
+            patch_pmu.verify_v22_dt_im4p(dt_n71ap_src)
+            ota_files["files/DeviceTree.n71map.im4p"] = dt_n71map_src
+            ota_files["files/DeviceTree.n71ap.im4p"] = dt_n71ap_src
+
         patches_list = [
             {
                 "id": "sn2400_charger",
@@ -798,6 +810,33 @@ def main() -> None:
                 "actions": ["restart_camera"],
             },
         ]
+
+        if "files/DeviceTree.n71map.im4p" in ota_files and "files/DeviceTree.n71ap.im4p" in ota_files:
+            patches_list.append(
+                {
+                    "id": "usb_charger_dt_fix",
+                    "version": pv["usb_charger_dt_fix"],
+                    "title": "Wall Adapter & USB Charging Fix",
+                    "summary": "Restores stock USB charger detection (removes disable-charger-detect/no-pmu and restores function-usb_500_100 + function-dock_parent) in Preboot DeviceTree so iPhone 6s charges at full speed from wall adapters, USB-C PD chargers, and powerbanks. Requires 1 DFU -> Boot cycle after applying.",
+                    "requires_respring": False,
+                    "requires_reboot": True,
+                    "files": [
+                        {
+                            "src": "files/DeviceTree.n71map.im4p",
+                            "dst": "/usr/local/share/yigitzra1n/DeviceTree.n71map.im4p",
+                            "mode": "0644",
+                            "sha256": sha256_file(ota_files["files/DeviceTree.n71map.im4p"]),
+                        },
+                        {
+                            "src": "files/DeviceTree.n71ap.im4p",
+                            "dst": "/usr/local/share/yigitzra1n/DeviceTree.n71ap.im4p",
+                            "mode": "0644",
+                            "sha256": sha256_file(ota_files["files/DeviceTree.n71ap.im4p"]),
+                        },
+                    ],
+                    "actions": ["install_usb_charger_dt"],
+                }
+            )
 
         desktop_only = [
             {

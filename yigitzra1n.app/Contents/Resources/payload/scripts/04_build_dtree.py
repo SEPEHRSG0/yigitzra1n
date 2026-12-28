@@ -176,7 +176,7 @@ def build_hybrid_dt_legacy(raw15: bytes, raw16: bytes) -> bytes:
 
     return serialize_dt(root15)
 
-def build_dtree(raw15: bytes, raw16: bytes, board: str = "n71map", ramdisk_mode: bool = False) -> bytes:
+def build_dtree(raw15: bytes, raw16: bytes, board: str = "n71map", ramdisk_mode: bool = False, enable_usb_charger_detect: bool = True) -> bytes:
     root15, end15 = parse_dt(raw15)
     assert end15 == len(raw15) and serialize_dt(root15) == raw15, "15.8.8 DT round-trip failed"
     root16, _ = parse_dt(raw16)
@@ -234,14 +234,15 @@ def build_dtree(raw15: bytes, raw16: bytes, board: str = "n71map", ramdisk_mode:
     pmu = m15[pmu_path]
     pmu.props["compatible"] = (b"pmu,d2255\x00", pmu.props["compatible"][1])
 
-    m15["/device-tree/arm-io/usb-complex"].props["no-pmu"] = (struct.pack("<I", 1), 0)
     if "/device-tree/arm-io/wdt" in m15:
         m15["/device-tree/arm-io/wdt"].props["no-pmu"] = (struct.pack("<I", 1), 0)
 
     usb_dev = m15["/device-tree/arm-io/usb-complex/usb-device"]
-    usb_dev.props.pop("function-usb_500_100", None)
-    usb_dev.props.pop("function-dock_parent", None)
-    usb_dev.props["disable-charger-detect"] = (struct.pack("<I", 1), 0)
+    if not enable_usb_charger_detect:
+        m15["/device-tree/arm-io/usb-complex"].props["no-pmu"] = (struct.pack("<I", 1), 0)
+        usb_dev.props.pop("function-usb_500_100", None)
+        usb_dev.props.pop("function-dock_parent", None)
+        usb_dev.props["disable-charger-detect"] = (struct.pack("<I", 1), 0)
     usb_dev.props["ncm-interrupt-ep-disabled"] = (struct.pack("<I", 1), 0)
 
     if "/device-tree/arm-io/i2c1/tristar" in m15 and "/device-tree/charger" in m15:
@@ -357,11 +358,11 @@ def main() -> None:
     raw15 = extract_dt_from_ipsw(Path(args.ipsw_1588), dt15_member)
     raw16 = extract_dt_from_ipsw(Path(args.ipsw_ipad5), dt16_member)
 
-    out_raw = build_dtree(raw15, raw16, board=args.board, ramdisk_mode=True)
-    write_dt_im4p(out_raw, Path(args.out), "DeviceTree (Real-SEP + AppleD2255PMU + Display fix)")
+    out_raw = build_dtree(raw15, raw16, board=args.board, ramdisk_mode=True, enable_usb_charger_detect=True)
+    write_dt_im4p(out_raw, Path(args.out), "DeviceTree (Real-SEP + AppleD2255PMU + SN2400 USB charger-detect)")
 
     if args.out_ramdisk:
-        rd_raw = build_dtree(raw15, raw16, board=args.board, ramdisk_mode=True)
+        rd_raw = build_dtree(raw15, raw16, board=args.board, ramdisk_mode=True, enable_usb_charger_detect=False)
         write_dt_im4p(rd_raw, Path(args.out_ramdisk), "DeviceTree RamDisk (SEP+Effaceable)")
 
 if __name__ == "__main__":

@@ -1141,7 +1141,7 @@ static NSDictionary *read_installed_patches(void) {
             @"sn2400_charger", @"sshd_launcher", @"sb_tweak", @"photos_poster_fix",
             @"notes_fix", @"thermal_relief", @"sileo_dpkg_krw0", @"bbvoice_fix",
             @"vp_audio_fix", @"siri_mic_fix", @"jetsam_stability", @"pmu_kernel_dt",
-            @"health_support", @"camera_orientation_fix"
+            @"health_support", @"camera_orientation_fix", @"usb_charger_dt_fix"
         ];
         for (NSString *pid in legacyN71Ids) {
             a10Out[pid] = @"99.0.0";
@@ -1189,6 +1189,10 @@ static NSDictionary *read_installed_patches(void) {
     }
     if (!out[@"sshd_launcher"] && access("/usr/local/libexec/ios16_sshd_launcher", X_OK) == 0) {
         out[@"sshd_launcher"] = @"installed";
+    }
+    extern BOOL check_usb_charger_dt_active(void);
+    if (!out[@"usb_charger_dt_fix"] && check_usb_charger_dt_active()) {
+        out[@"usb_charger_dt_fix"] = @"1.0.0";
     }
     // Verify on-disk state for binary-patched v4.0 items so a stale patches.json
     // written by an older helper cannot mask unapplied patches.
@@ -4388,6 +4392,240 @@ static void ensure_ellekit_installed_best_effort(void) {
 
 static int fix_jb_apps_and_tweaks(BOOL printJson);
 
+static BOOL der_read_tlv(const uint8_t *buf, size_t len, size_t off,
+                         uint8_t *outTag, size_t *outValOff, size_t *outValLen, size_t *outNextOff) {
+    if (off + 2 > len) return NO;
+    uint8_t tag = buf[off++];
+    uint8_t lb = buf[off++];
+    size_t vlen = 0;
+    if ((lb & 0x80) == 0) {
+        vlen = lb;
+    } else {
+        size_t n = lb & 0x7F;
+        if (n == 0 || n > 4 || off + n > len) return NO;
+        for (size_t i = 0; i < n; i++) vlen = (vlen << 8) | buf[off++];
+    }
+    if (off + vlen > len) return NO;
+    if (outTag) *outTag = tag;
+    if (outValOff) *outValOff = off;
+    if (outValLen) *outValLen = vlen;
+    if (outNextOff) *outNextOff = off + vlen;
+    return YES;
+}
+
+static void der_append_len(NSMutableData *out, size_t vlen) {
+    if (vlen < 0x80) {
+        uint8_t b = (uint8_t)vlen;
+        [out appendBytes:&b length:1];
+    } else if (vlen <= 0xFF) {
+        uint8_t b[2] = {0x81, (uint8_t)vlen};
+        [out appendBytes:b length:2];
+    } else if (vlen <= 0xFFFF) {
+        uint8_t b[3] = {0x82, (uint8_t)(vlen >> 8), (uint8_t)vlen};
+        [out appendBytes:b length:3];
+    } else if (vlen <= 0xFFFFFF) {
+        uint8_t b[4] = {0x83, (uint8_t)(vlen >> 16), (uint8_t)(vlen >> 8), (uint8_t)vlen};
+        [out appendBytes:b length:4];
+    } else {
+        uint8_t b[5] = {0x84, (uint8_t)(vlen >> 24), (uint8_t)(vlen >> 16), (uint8_t)(vlen >> 8), (uint8_t)vlen};
+        [out appendBytes:b length:5];
+    }
+}
+
+BOOL check_usb_charger_dt_active(void) {
+    void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
+    if (!iokit) return NO;
+    typedef uint32_t (*fn_from_path)(uint32_t, const char *);
+    typedef CFTypeRef (*fn_copy_prop)(uint32_t, CFStringRef, CFAllocatorRef, uint32_t);
+    typedef int (*fn_rel)(uint32_t);
+    fn_from_path pFromPath = (fn_from_path)dlsym(iokit, "IORegistryEntryFromPath");
+    fn_copy_prop pCopyProp = (fn_copy_prop)dlsym(iokit, "IORegistryEntryCreateCFProperty");
+    fn_rel pRel = (fn_rel)dlsym(iokit, "IOObjectRelease");
+    if (!pFromPath || !pCopyProp || !pRel) return NO;
+    uint32_t entry = pFromPath(0, "IODeviceTree:/arm-io/usb-complex/usb-device");
+    if (!entry) return NO;
+    CFTypeRef dis = pCopyProp(entry, CFSTR("disable-charger-detect"), kCFAllocatorDefault, 0);
+    CFTypeRef fn500 = pCopyProp(entry, CFSTR("function-usb_500_100"), kCFAllocatorDefault, 0);
+    BOOL active = (dis == NULL && fn500 != NULL);
+    if (dis) CFRelease(dis);
+    if (fn500) CFRelease(fn500);
+    pRel(entry);
+    return active;
+}
+
+static NSString *detect_n71_board_from_dt(void) {
+    void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
+    if (!iokit) return nil;
+    typedef uint32_t (*fn_from_path)(uint32_t, const char *);
+    typedef CFTypeRef (*fn_copy_prop)(uint32_t, CFStringRef, CFAllocatorRef, uint32_t);
+    typedef int (*fn_rel)(uint32_t);
+    fn_from_path pFromPath = (fn_from_path)dlsym(iokit, "IORegistryEntryFromPath");
+    fn_copy_prop pCopyProp = (fn_copy_prop)dlsym(iokit, "IORegistryEntryCreateCFProperty");
+    fn_rel pRel = (fn_rel)dlsym(iokit, "IOObjectRelease");
+    if (!pFromPath || !pCopyProp || !pRel) return nil;
+    uint32_t root = pFromPath(0, "IODeviceTree:/");
+    if (!root) return nil;
+    NSMutableString *blob = [NSMutableString string];
+    for (NSString *key in @[@"target-sub-type", @"target-type", @"compatible", @"model"]) {
+        CFTypeRef v = pCopyProp(root, (__bridge CFStringRef)key, kCFAllocatorDefault, 0);
+        if (!v) continue;
+        if (CFGetTypeID(v) == CFDataGetTypeID()) {
+            NSData *d = (__bridge NSData *)v;
+            const uint8_t *p = d.bytes;
+            for (NSUInteger i = 0; i < d.length; i++) {
+                char c = (p[i] >= 0x20 && p[i] < 0x7F) ? (char)p[i] : ' ';
+                [blob appendFormat:@"%c", c];
+            }
+            [blob appendString:@" "];
+        } else if (CFGetTypeID(v) == CFStringGetTypeID()) {
+            [blob appendFormat:@"%@ ", (__bridge NSString *)v];
+        }
+        CFRelease(v);
+    }
+    pRel(root);
+    NSString *lo = [blob lowercaseString];
+    if ([lo containsString:@"n71map"] || [lo containsString:@"j71t"] || [lo containsString:@"s8003"]) {
+        return @"n71map";
+    }
+    if ([lo containsString:@"n71ap"] || [lo containsString:@"j71s"] || [lo containsString:@"s8000"]) {
+        return @"n71ap";
+    }
+    return nil;
+}
+
+static BOOL install_usb_charger_dt(NSString **errOut) {
+    NSString *uuidRaw = [NSString stringWithContentsOfFile:@"/private/preboot/active"
+                                                  encoding:NSUTF8StringEncoding
+                                                     error:nil];
+    NSString *uuid = [[uuidRaw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] uppercaseString];
+    if (uuid.length != 40) {
+        if (errOut) *errOut = @"Missing or invalid /private/preboot/active UUID";
+        return NO;
+    }
+    for (NSUInteger i = 0; i < uuid.length; i++) {
+        unichar c = [uuid characterAtIndex:i];
+        BOOL hex = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F');
+        if (!hex) {
+            if (errOut) *errOut = @"Invalid characters in /private/preboot/active UUID";
+            return NO;
+        }
+    }
+    NSString *board = detect_n71_board_from_dt();
+    if (!board) {
+        if (errOut) *errOut = @"Could not identify iPhone 6s board (N71mAP/N71AP) from IODeviceTree";
+        return NO;
+    }
+    NSString *im4pPath = [NSString stringWithFormat:@"/usr/local/share/yigitzra1n/DeviceTree.%@.im4p", board];
+    NSData *newIm4p = [NSData dataWithContentsOfFile:im4pPath];
+    if (newIm4p.length < 4096) {
+        if (errOut) *errOut = [NSString stringWithFormat:@"Missing staged DeviceTree IM4P: %@", im4pPath];
+        return NO;
+    }
+    const uint8_t *nb = newIm4p.bytes;
+    size_t nn = newIm4p.length;
+    uint8_t tag = 0; size_t vo = 0, vl = 0, nx = 0;
+    if (!der_read_tlv(nb, nn, 0, &tag, &vo, &vl, &nx) || tag != 0x30 || nx != nn ||
+        memmem(nb, MIN(nn, (size_t)64), "IM4P", 4) == NULL ||
+        memmem(nb, MIN(nn, (size_t)64), "dtre", 4) == NULL) {
+        if (errOut) *errOut = @"Staged DeviceTree IM4P failed DER/dtre validation";
+        return NO;
+    }
+
+    NSString *dtPath = [NSString stringWithFormat:@"/private/preboot/%@/usr/standalone/firmware/devicetree.img4", uuid];
+    NSData *origImg4 = [NSData dataWithContentsOfFile:dtPath];
+    if (origImg4.length < 4096) {
+        if (errOut) *errOut = [NSString stringWithFormat:@"Failed reading existing Preboot DeviceTree: %@", dtPath];
+        return NO;
+    }
+    const uint8_t *b = origImg4.bytes;
+    size_t n = origImg4.length;
+    if (!der_read_tlv(b, n, 0, &tag, &vo, &vl, &nx) || tag != 0x30) {
+        if (errOut) *errOut = @"Existing Preboot DeviceTree is not a valid IMG4 DER container";
+        return NO;
+    }
+    size_t seqEnd = nx;
+    size_t pos = vo;
+    if (!der_read_tlv(b, seqEnd, pos, &tag, &vo, &vl, &nx) || tag != 0x16 || vl != 4 || memcmp(b + vo, "IMG4", 4) != 0) {
+        if (errOut) *errOut = @"Existing Preboot DeviceTree missing IMG4 magic";
+        return NO;
+    }
+    pos = nx;
+    if (!der_read_tlv(b, seqEnd, pos, &tag, &vo, &vl, &nx) || tag != 0x30) {
+        if (errOut) *errOut = @"Existing Preboot DeviceTree missing IM4P sequence";
+        return NO;
+    }
+    pos = nx;
+    if (pos >= seqEnd) {
+        if (errOut) *errOut = @"Existing Preboot DeviceTree missing IM4M manifest";
+        return NO;
+    }
+    uint8_t tailTag = 0; size_t tvo = 0, tvl = 0, tnx = 0;
+    if (!der_read_tlv(b, seqEnd, pos, &tailTag, &tvo, &tvl, &tnx) || tailTag != 0xA0 ||
+        memmem(b + tvo, tvl, "IM4M", 4) == NULL) {
+        if (errOut) *errOut = @"Existing Preboot DeviceTree IM4M tag validation failed";
+        return NO;
+    }
+    NSData *tail = [NSData dataWithBytes:b + pos length:seqEnd - pos];
+
+    static const uint8_t img4Hdr[6] = {0x16, 0x04, 'I', 'M', 'G', '4'};
+    size_t innerLen = sizeof(img4Hdr) + nn + tail.length;
+    NSMutableData *wrapped = [NSMutableData dataWithCapacity:innerLen + 8];
+    uint8_t seqTag = 0x30;
+    [wrapped appendBytes:&seqTag length:1];
+    der_append_len(wrapped, innerLen);
+    [wrapped appendBytes:img4Hdr length:sizeof(img4Hdr)];
+    [wrapped appendData:newIm4p];
+    [wrapped appendData:tail];
+
+    // Re-parse our output to verify structure before writing
+    const uint8_t *wb = wrapped.bytes;
+    size_t wn = wrapped.length;
+    if (!der_read_tlv(wb, wn, 0, &tag, &vo, &vl, &nx) || tag != 0x30 || nx != wn) {
+        if (errOut) *errOut = @"Re-wrapped IMG4 failed self-verification";
+        return NO;
+    }
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *bakDir = @"/var/root/preboot_bak_usbchg";
+    NSString *bakPath = [bakDir stringByAppendingPathComponent:@"devicetree.orig.img4"];
+    [fm createDirectoryAtPath:bakDir withIntermediateDirectories:YES attributes:nil error:nil];
+    if (![fm fileExistsAtPath:bakPath]) {
+        [origImg4 writeToFile:bakPath atomically:YES];
+    }
+
+    NSString *tmpPath = [dtPath stringByAppendingString:@".new"];
+    int fd = open(tmpPath.UTF8String, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) {
+        if (errOut) *errOut = [NSString stringWithFormat:@"Failed opening %@ for write (errno=%d)", tmpPath, errno];
+        return NO;
+    }
+    size_t written = 0;
+    while (written < wn) {
+        ssize_t r = write(fd, wb + written, wn - written);
+        if (r <= 0) {
+            int e = errno;
+            close(fd);
+            unlink(tmpPath.UTF8String);
+            if (errOut) *errOut = [NSString stringWithFormat:@"Short write to %@ (errno=%d)", tmpPath, e];
+            return NO;
+        }
+        written += (size_t)r;
+    }
+    fchmod(fd, 0644);
+    fchown(fd, 0, 0);
+    fsync(fd);
+    close(fd);
+
+    if (rename(tmpPath.UTF8String, dtPath.UTF8String) != 0) {
+        int e = errno;
+        unlink(tmpPath.UTF8String);
+        if (errOut) *errOut = [NSString stringWithFormat:@"Atomic rename failed for %@ (errno=%d)", dtPath, e];
+        return NO;
+    }
+    sync();
+    return YES;
+}
+
 static BOOL install_sudo_bridge(NSString **errOut) {
     NSString *shimPath = @"/usr/local/share/yigitzra1n/ygr_sudo_shim";
     NSData *shimData = [NSData dataWithContentsOfFile:shimPath];
@@ -4931,6 +5169,14 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                     [fm removeItemAtPath:tmpDir error:nil];
                     ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": ntErr ?: @"Failed installing NewTerm login fix"});
+                    return 1;
+                }
+            } else if ([act isEqualToString:@"install_usb_charger_dt"]) {
+                NSString *dtErr = nil;
+                if (!install_usb_charger_dt(&dtErr)) {
+                    [fm removeItemAtPath:tmpDir error:nil];
+                    ensure_rootfs_ro();
+                    print_json(@{@"ok": @NO, @"error": dtErr ?: @"Failed updating Preboot DeviceTree for USB/wall charging"});
                     return 1;
                 }
             } else if ([act isEqualToString:@"install_sudo_bridge"]) {

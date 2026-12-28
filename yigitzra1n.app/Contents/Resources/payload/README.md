@@ -1,93 +1,21 @@
-# yigitzra1n v5.4.11
+# yigitzra1n v5.4.12
 
 **iOS 16.7.16 for iPhone 6s and iOS 18.7.12 for iPhone 7 Plus & iPhone 7 — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
-> [English](#whats-new-in-v5411) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v5412) · [Türkçe](#türkçe)
 
 <img src="docs/devices.jpg" alt="iPhone 6s running iOS 16.7.16 and iPhone 7 Plus running iOS 18.7.12 with yigitzra1n" width="480" />
 
-I built yigitzra1n to install and tethered-boot newer iOS releases on devices Apple dropped after iOS 15:
+Hi, I'm Yiğit Ocak. I built yigitzra1n to install and tethered-boot newer iOS releases on devices Apple dropped after iOS 15:
 - **iPhone 6s (`N71` Samsung & `N71m` TSMC · A9):** iOS **16.7.16** (`20H392`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
 - **iPhone 7 Plus Intel (`D111AP` · `iPhone9,4` · A10):** iOS **18.7.12** (`22H390`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
 - **iPhone 7 Intel (`D101AP` · `iPhone9,3` · A10):** iOS **18.7.12** (`22H390`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
-## What's new in v5.4.11
+## What's new in v5.4.12
 
-- **Fixed Easy DFU / Guided DFU auto-reboot on iPhone 7 / 7 Plus and exact 2s timing (`yigitzra1n.sh`, `gui_bridge.py`, `app.js`):** Removed the `is_a10` skip that prevented `irecovery -c reboot` from being sent in Recovery mode on A10 devices, moved the reboot trigger after `sleep_until(t_step1 + sec)` so it fires at the exact 2nd second (`t = 2.0 s`) instead of the 1st second (`t = 1.0 s`), and added the same 2s auto-reboot (`/api/dfu_reboot`) to the Desktop GUI's Manual DFU timer when a device is connected in Recovery mode.
-- **Fixed iPhone 6s Camera.app iPad-style landscape UI rotation (#28, `camera_orientation_fix` v1.0.0):** Updated `libn71m_avgestalt.dylib` to return `NO` for `CAMCaptureCapabilities.isSplitScreenSupported` and lock `CAMViewfinderViewController` interface orientations to Portrait inside `com.apple.camera`, keeping the shutter bar fixed in landscape while preserving icon and EXIF rotation. Delivered both in new RootFS builds and as an on-device OTA patch.
-- **Fixed iPhone 6s Always-On Display clock jump (`sb_tweak` v5.4.11):** Neutralized the un-animated `0.97x` OLED burn-in scale transform on `SBFLockScreenDateView` when `aod_lcd_fix` is active so the Lock Screen clock no longer teleports `+10 pt` down when entering/exiting AOD on LCD.
-- **Fixed iPhone 7 (`D101AP`) `a10_d101_camera_fix` OTA detection (`v1.0.1`):** Extended `a10_d101_camera_needs_fix()` in `yigitzra1n-helper` to check both `Back Camera` and `Front Camera` across `D101`, `J171`, and `J172` `AVCaptureSession.plist` files so existing iPhone 7 installs do not falsely skip the OTA patch.
-
-### Earlier in v5.4.10
-
-- **Fixed iPhone 7 (`D101AP`, `iPhone9,3`) `cameracaptured` crash (`a10_d101_camera_fix` v1.0.0):** Single-camera iPhone 7 previously inherited `stillImageNoiseReductionAndFusionScheme = 1`, which made iOS 18 `CMCapture` instantiate legacy `BWSISNode` without `StillImageStabilization` keys and abort (`-[BWGraph addNode:error:]`). Set `stillImageNoiseReductionAndFusionScheme = 2` (matching single-camera A10 iPad 7 `J171` GNR) for both Back and Front cameras in `a10_overlay_plists.py` and shipped an on-device OTA fix (`fix_a10_d101_camera`) in `yigitzra1n-helper`.
-- **iPhone 6s `yigitzra1n.app` instant startup & self-update auto-relaunch:** Eliminated cold startup stalls and Jetsam pressure on 6s (`0.18–0.32 s` helper status instead of `36 s` CoreTelephony XPC hang) by replacing full binary scans with 64 KB header reads, reading cached SIM state before `CTSIMSupportGetSIMStatus` (with a 1.5 s GCD timeout), serializing `HelperBridge`, and loading cached `DeviceStatus` immediately on launch. App self-updates now cleanly relaunch `yigitzra1n.app` via detached `uiopen`.
-- **Fixed iPhone 6s `X Gestures` Lock Screen date/time collision & status bar icon scaling (`sb_tweak` v5.4.10):** Added `CSProminentLayoutController` 667pt layout spacing overrides so the Lock Screen date no longer collides with the clock when `X Gestures` is enabled, and switched `_UIStatusBarVisualProvider_DynamicSplit` on 6s to Apple's native `@2x` split icon sizes (`normalIconSize = 5`, `expandedIconSize = 11`) while clamping `updateDisplayItem:toDynamicallyHidden:scale:` to `1.0` so status bar icons never shrink randomly.
-- **In-app dismissible notice banner (iOS & Desktop GUI):** Removed all OS/local push notifications and notification permission prompts; replaced them with a clean, dismissible (`×`) top notice bar in both `yigitzra1n.app` and the Desktop App.
-
-### Earlier in v5.4.9
-
-- **Fixed in-app status bar right-shift on iPhone 7 / 7 Plus (iOS 18.7.12) with Compact Dynamic Island:** When entering any app, SpringBoard's `SBMainSwitcherWindow` passed an asymmetric `avoidanceFrame` with an extra `26 pt` trailing reservation (`162.15 pt, w=119.6 pt` in `414 pt` space), pushing the signal/Wi-Fi/battery icons `+15 pt` toward the right edge while leaving the Home Screen centered. `libyigitzra1n_sb.dylib` now normalizes this asymmetric switcher `avoidanceFrame` cleanly inside SpringBoard (`avoidanceFrame` & `setAvoidanceFrame:`), preserving expanded Live Activities and injecting zero code into third-party apps.
-
-### Earlier in v5.4.8
-
-- **Unique per-device `client_id` on A10 (iPhone 7 / 7 Plus):** Fixed a privacy collision where A10 devices could share a model-derived `client_id` in Messages. `yigitzra1n-helper` now replaces quarantined shared IDs with a unique cryptographic random ID, and new A10 overlays stage the host's unique ID.
-- **iPhone X Gestures (iPhone 6s iOS 16 & iPhone 7 / 7 Plus iOS 18):** Added an `iPhone X Gestures` toggle in `yigitzra1n.app` for native swipe-up navigation, App Switcher, bottom Home Bar, and top-right Control Center while keeping physical Home button & Touch ID working and preserving stock Home Screen proportions.
-- **Dynamic Island, Lock Screen & Control Center fixes (#25):** Fixed iPhone 7 Plus Control Center Dynamic Split alignment and bottom grid overflow (`65/12`, `sideMargin=55`, compact header), refined Compact Dynamic Island proportions & HIG concentric icon padding (`6s: 84×32`, `7 Plus: 78×29`), added Lock Screen padlock package fallback (`lock@2x-812h.ca`) on 6s & 7 Plus, fixed 6s charging percentage clipping, and stabilized 6s status bar icon scaling.
-- **Messaging upgrades (Desktop GUI & iOS app):** Added native macOS/Linux OS notifications, in-app reply banners, and unread badges on Desktop GUI; local notifications, tab badges, and top reply banners in `yigitzra1n.app` (single non-repeating permission prompt); plus one-click `yigitzra1n` diagnostic/console log and photo attachments in both apps.
-- **Incomplete DSC guard:** Added a clear rebuild error in `build_health_support.py` instead of crashing with `struct.error` on truncated iPhone 8 caches.
-
-### Earlier in v5.4.7
-
-- **Fixed A10 `thermalmonitord` overheating / no-throttling bug (`a10_thermal_fix` v1.1.0):** `patch_thermalmonitord` in `a10_overlay_bins.py` previously pointed at `0x10009d0c8` (the `superclass` slot inside `__DATA,__objc_data`) instead of the `__DATA_CONST,__got` class slot (`0x100080068`), causing `thermalmonitord` to instantiate abstract `CommonProduct` (whose `updateAllThermalLoad:` is a no-op) rather than `tm1999e121298b648399d013196e64b976`, so CPU/GPU/backlight thermal mitigation never triggered. Fixed both in the A10 overlay builder and via in-place OTA (`patch_a10_thermalmonitord` in `yigitzra1n-helper`).
-- **Fixed TrollStore Lite error 175 (`/usr/bin/ldid`):** Linked `/usr/bin/ldid` to `/cores/binpack/usr/bin/ldid` (or `/var/jb/usr/bin/ldid` when installed) in both A10 overlay builds and `yigitzra1n-helper` OTA actions (`a10_sileo_fix` v1.0.1, `fix_jb_apps`, `fix_newterm_login`).
-- **Linux dependency fixes (Arch/CachyOS, Debian & Fedora):** Stopped `pacman -S` from failing when `libirecovery` is AUR-only (`pacman -Si` check + automatic `yay`/`paru` fallback and `openssl-3` / Fedora `openssl3-libs` checks for `libcrypto.so.3`), and skipped `mkfs.hfsplus`/`fsck.hfsplus` preflight checks during `boot`/`doctor`.
-- **Automatic recovery for incomplete/corrupted IPSW downloads (`01_fetch_assets.sh`):** Verifies downloaded `.part` archives before moving them into place and automatically resumes or cleanly re-downloads truncated/corrupted `.ipsw` files instead of failing permanently with `File is not a zip file`.
-- **A10 installer, LLB message, bootlogo, helper & GUI polish:** Added `reboot3(0)` + `syscall(SYS_reboot, 0)` fallback in A10 Stage 1 `OP_REBOOT`, fixed stale LLB error messages printing `--target d101ap` instead of `d101_ios18`, updated `ygr_a10_bootlogo.c` with clean bilinear scaling and `v_rowBytes` stride guard, replaced the static `client_id` fallback in `yigitzra1n-helper` with `arc4random_buf`, and stopped the desktop GUI device pill from freezing on stale `Normal` status while commands run.
-
-### Earlier in v5.4.6
-
-- **Fixed macOS A10 `libusb_exit` deadlock after `bootx` (`a10_boot.py`):** During `Install Step 1/2` (and any A10 `bootx` handoff), when the device re-enumerated on USB right as `PongoSession.close()` called `libusb_exit()`, macOS `libusb-1.0.dylib` could deadlock against its `org.libusb.device-hotplug` thread, hanging `a10_boot.py` forever before `ygr_a10_install.py` could start. Added `_safe_libusb_exit()` (daemon thread with 0.5 s timeout) and skipped `libusb_exit()` after `bootx`.
-- **Increased `patch_pmu.py` device Preboot backup timeout:** Raised `timeout=30` to `timeout=180` for the on-device `cp` + `sync` backup step (`id=10510`).
-
-### Earlier in v5.4.5
-
-- **Password-verified `sudo` bridge for `nosuid` RootFS (iPhone 6s & 7/7 Plus):** Added `ygr_sudo_shim` and updated the `ios16_sshd_launcher` GMR root daemon (`v7_5_sudo_bridge`) so `sudo` works inside NewTerm on `nosuid` mounts (`sudo_bridge 1.0.0` / `a10_sudo_bridge 1.0.0` / `a10_gmr_launcher 1.1.3`). Uses built-in `CommonCrypto` SHA-512 crypt (`$6$`) verification against `master.passwd`, constant-time comparisons, 60 s / 5-attempt rate limiting, 5-min `tty`+`sid`+`ppid` timestamp cache, environment sanitization, and root passthrough to `sudo.real`.
-- **Interactive PTY relay & `sudo su -` compatibility:** Added `openpty` raw PTY forwarding with `SIGWINCH` window-size sync and child `setsid`/`TIOCSCTTY` so `sudo -i` runs with full job control (no `cannot set terminal process group` warnings) and clean `Ctrl-C`, and mapped `sudo su` / `sudo su -` / `sudo su -c` to root shell execution to avoid iOS's unsupported `_setaudit_addr` session failure in Procursus `su`.
-
-### Earlier in v5.4.4
-
-- **NewTerm / terminal `"session ended"` permanent fix (iPhone 6s & 7/7 Plus):** Added `ygr_login_shim` (`setsid`, `TIOCSCTTY`, `tcsetpgrp`, and safe `LANG=C`/`LC_ALL=C` to avoid the unpatched `libreadline8 8.2.0-1` `readline82-001` `SIGSEGV` when `setlocale()` returns `NULL` for locales like `tr_TR.UTF-8` or `C.UTF-8`), delivered in both RootFS builds and OTA (`newterm_login_fix` / `a10_newterm_fix`).
-- **App helper signing & root ownership safety:** Updated `fix_jb_apps_and_tweaks()` in `yigitzra1n-helper` to also ad-hoc/DER-sign helper executables at the root of `.app` bundles (such as `NewTermLoginHelper`), and added `chown 0:0` safety checks for system root directories in `06_build_rootfs.sh` and `fix_newterm_login`.
-- **Fixed `a10_pipeline.py` `NameError`:** Fixed the `dst_out` typo introduced in `v5.4.3` inside `compile_a10_components()` (`id=10424`).
-
-### Earlier in v5.4.3
-
-- **Linux launcher downgrade & `sudo` protection:** Launching an older extracted `yigitzra1n-gui` no longer overwrites a newer `~/.local/share/yigitzra1n` install, `sudo` launches resolve `SUDO_USER` home properly (keeping `HOME` consistent for child processes), `migrate_data_dir_if_empty` no longer deletes destination directories on `opendir` errors, and signal/process-group cleanup prevents orphan child processes.
-- **A10 boot & install reliability:** Stopped `a10_boot.py` from falling through to stage-3 after quarantining a stale LLB bundle, switched `p1-fakefs-rootdev` to use the discovered APFS `dev_prefix`, added `try/finally` unmounts in `ygr_a10_install.py`, prevented `direct <-> iproxy` ping-pong retries, added timeouts/cleanup to `curl` downloads, and guarded `ensure_ipsw_cli` against undersized archives.
-- **A10 `userspace-reboot` backend guard & helper hardening:** Added `is_a10_ios18_host()` / `DevicePlatform.isA10Ios18` guards in `yigitzra1n-helper` and `HelperBridge.swift`, restored `ensure_rootfs_ro()` on error/exit paths, hardened `is_allowed_ota_dst`, and cleaned up pipe file descriptors on helper timeout.
-- **Updater, UI & script hardening:** Fixed `gui/ui/app.js` path-based image sends and `askpass` Escape cancel handling, added safe tarball symlink/type checks and atomic commit writes in `self_update.py`, guarded `subprocess` timeouts across `scripts/`, fixed the `set -u` empty `brew_pkgs` bug in `00_check_env.sh`, and validated `$BUILD_DIR` before `cmd_clean`.
-
-### Earlier in v5.4.2
-
-- **iPhone 7 / 7 Plus CarPlay:** Added missing CarPlay system bundles and LaunchDaemons (`a10_carplay_fix` v1.0.0) so CarPlay Settings and `carkitd` work properly on iOS 18.7.12.
-- **iPhone 7 / 7 Plus Remove / Restore Jailbreak & Wi-Fi safety:** Re-enabled Remove/Restore Jailbreak on A10 (`a10_gmr_launcher` v1.1.2, `yigitzra1n-helper` updates), patched ElleKit `pspawn.dylib` to skip `DriverKit` (`a10_ellekit_fix` v1.0.0), and hid `Userspace Reboot` on A10 because `BCM4355` Wi-Fi requires a kernel reset (use Tethered Boot from your computer after Remove/Restore).
-- **Linux `prepare` & boot hardening:** Fixed missing `IOKit/IOReturn.h` in Linux iPhoneOS 15.6 SDK (`sn2400_charger_daemon.c` build error), added `mkfs.hfsplus` checks, guarded `usbmuxd` recovery timeouts, cleared broken A10 build symlinks, hardened Apple CDN/Procursus downloads, and quarantined stale A10 LLB bundles on nonce mismatch.
-- **On-device `yigitzra1n.app` OTA reliability:** Increased helper timeout for `force-all` / OTA patch installs from 60s to 180s.
-
-### Earlier in v5.4.1
-
-- **iPhone 6s deep sleep (S2R) & charging:** Working A9 Suspend-to-RAM deep sleep with clean wake and reliable charging across sleep/wake cycles.
-- **iPhone 6s video recording & CarPlay:** Fixed Camera video recording save failure and enabled CarPlay support.
-- **iPhone 7 / 7 Plus Bluetooth audio:** Fixed Bluetooth headphones and speakers in `VirtualAudio` without `audiomxd` crashes.
-- **iPhone 7 / 7 Plus overheating & thermal control:** Added missing `CarPlayHalogen.driver` (resolving the ~80% `audiomxd` CPU loop) and switched to native A10 `D101AP`/`D111AP` thermal profiles — also available via OTA in `yigitzra1n.app` (`a10_audio_fix` v1.1.0, `a10_thermal_fix` v1.0.0).
-- **Desktop app & boot reliability:** Bounded window sizing and full-width layout on macOS & Linux, A10 stale-LLB nonce mismatch detection, Linux SDK build fix, and `yigitzra1n.app` UI/OTA improvements.
-
-### Earlier in v5.0
-
-- **iPhone 7 Plus (`D111AP`) & iPhone 7 (`D101AP`) iOS 18.7.12 support (macOS & Linux `x86_64`):** Same `prepare -> install -> boot` workflow, Guided DFU, desktop app, and CLI as iPhone 6s, with real SEP + Touch ID, Intel baseband, camera, Dynamic Island, and pre-installed Sileo/Procursus/ElleKit/`yigitzra1n.app`.
+- **Fixed iPhone 6s wall adapter / USB-C PD / powerbank not charging (#23, `usb_charger_dt_fix` v1.0.0 & `pmu_kernel_dt` v2.6.0):** Legacy v2.0 DeviceTree overrides in `04_build_dtree.py` were still setting `no-pmu = 1` on `usb-complex` and `disable-charger-detect = 1` (while stripping `function-usb_500_100` and `function-dock_parent`) on `usb-device`. Once native `AppleSN2400Charger` replaced userspace I2C charging in v5.4.0, `AppleSynopsysOTGDevice` skipped USB charger detection completely whenever no USB Host was enumerating (leaving wall adapters at `0 mA` / `ExternalConnected = false` despite `5.15 V` on VBUS). Restored stock USB/charger DeviceTree wiring for both `N71mAP` (TSMC) and `N71AP` (Samsung), verified live on iPhone 6s with a wall adapter, and shipped the fix both for new builds / `yigitzra1n patch` and as a one-tap on-device OTA patch (`usb_charger_dt_fix`) in `yigitzra1n.app` (requires 1 DFU -> Boot cycle after applying).
 
 ## Supported devices
 
@@ -202,6 +130,84 @@ Use this at your own risk and always back up your data first. Reach me via the i
 - **Instagram:** `@ygtxzra1n`
 - **X (Twitter):** `@springboard_app`
 
+## Previous releases
+
+### Earlier in v5.4.11
+
+- **Fixed Easy DFU / Guided DFU auto-reboot on iPhone 7 / 7 Plus and exact 2s timing (`yigitzra1n.sh`, `gui_bridge.py`, `app.js`):** Removed the `is_a10` skip that prevented `irecovery -c reboot` from being sent in Recovery mode on A10 devices, moved the reboot trigger after `sleep_until(t_step1 + sec)` so it fires at the exact 2nd second (`t = 2.0 s`) instead of the 1st second (`t = 1.0 s`), and added the same 2s auto-reboot (`/api/dfu_reboot`) to the Desktop GUI's Manual DFU timer when a device is connected in Recovery mode.
+- **Fixed iPhone 6s Camera.app iPad-style landscape UI rotation (#28, `camera_orientation_fix` v1.0.0):** Updated `libn71m_avgestalt.dylib` to return `NO` for `CAMCaptureCapabilities.isSplitScreenSupported` and lock `CAMViewfinderViewController` interface orientations to Portrait inside `com.apple.camera`, keeping the shutter bar fixed in landscape while preserving icon and EXIF rotation. Delivered both in new RootFS builds and as an on-device OTA patch.
+- **Fixed iPhone 6s Always-On Display clock jump (`sb_tweak` v5.4.11):** Neutralized the un-animated `0.97x` OLED burn-in scale transform on `SBFLockScreenDateView` when `aod_lcd_fix` is active so the Lock Screen clock no longer teleports `+10 pt` down when entering/exiting AOD on LCD.
+- **Fixed iPhone 7 (`D101AP`) `a10_d101_camera_fix` OTA detection (`v1.0.1`):** Extended `a10_d101_camera_needs_fix()` in `yigitzra1n-helper` to check both `Back Camera` and `Front Camera` across `D101`, `J171`, and `J172` `AVCaptureSession.plist` files so existing iPhone 7 installs do not falsely skip the OTA patch.
+
+### Earlier in v5.4.10
+
+- **Fixed iPhone 7 (`D101AP`, `iPhone9,3`) `cameracaptured` crash (`a10_d101_camera_fix` v1.0.0):** Single-camera iPhone 7 previously inherited `stillImageNoiseReductionAndFusionScheme = 1`, which made iOS 18 `CMCapture` instantiate legacy `BWSISNode` without `StillImageStabilization` keys and abort (`-[BWGraph addNode:error:]`). Set `stillImageNoiseReductionAndFusionScheme = 2` (matching single-camera A10 iPad 7 `J171` GNR) for both Back and Front cameras in `a10_overlay_plists.py` and shipped an on-device OTA fix (`fix_a10_d101_camera`) in `yigitzra1n-helper`.
+- **iPhone 6s `yigitzra1n.app` instant startup & self-update auto-relaunch:** Eliminated cold startup stalls and Jetsam pressure on 6s (`0.18–0.32 s` helper status instead of `36 s` CoreTelephony XPC hang) by replacing full binary scans with 64 KB header reads, reading cached SIM state before `CTSIMSupportGetSIMStatus` (with a 1.5 s GCD timeout), serializing `HelperBridge`, and loading cached `DeviceStatus` immediately on launch. App self-updates now cleanly relaunch `yigitzra1n.app` via detached `uiopen`.
+- **Fixed iPhone 6s `X Gestures` Lock Screen date/time collision & status bar icon scaling (`sb_tweak` v5.4.10):** Added `CSProminentLayoutController` 667pt layout spacing overrides so the Lock Screen date no longer collides with the clock when `X Gestures` is enabled, and switched `_UIStatusBarVisualProvider_DynamicSplit` on 6s to Apple's native `@2x` split icon sizes (`normalIconSize = 5`, `expandedIconSize = 11`) while clamping `updateDisplayItem:toDynamicallyHidden:scale:` to `1.0` so status bar icons never shrink randomly.
+- **In-app dismissible notice banner (iOS & Desktop GUI):** Removed all OS/local push notifications and notification permission prompts; replaced them with a clean, dismissible (`×`) top notice bar in both `yigitzra1n.app` and the Desktop App.
+
+### Earlier in v5.4.9
+
+- **Fixed in-app status bar right-shift on iPhone 7 / 7 Plus (iOS 18.7.12) with Compact Dynamic Island:** When entering any app, SpringBoard's `SBMainSwitcherWindow` passed an asymmetric `avoidanceFrame` with an extra `26 pt` trailing reservation (`162.15 pt, w=119.6 pt` in `414 pt` space), pushing the signal/Wi-Fi/battery icons `+15 pt` toward the right edge while leaving the Home Screen centered. `libyigitzra1n_sb.dylib` now normalizes this asymmetric switcher `avoidanceFrame` cleanly inside SpringBoard (`avoidanceFrame` & `setAvoidanceFrame:`), preserving expanded Live Activities and injecting zero code into third-party apps.
+
+### Earlier in v5.4.8
+
+- **Unique per-device `client_id` on A10 (iPhone 7 / 7 Plus):** Fixed a privacy collision where A10 devices could share a model-derived `client_id` in Messages. `yigitzra1n-helper` now replaces quarantined shared IDs with a unique cryptographic random ID, and new A10 overlays stage the host's unique ID.
+- **iPhone X Gestures (iPhone 6s iOS 16 & iPhone 7 / 7 Plus iOS 18):** Added an `iPhone X Gestures` toggle in `yigitzra1n.app` for native swipe-up navigation, App Switcher, bottom Home Bar, and top-right Control Center while keeping physical Home button & Touch ID working and preserving stock Home Screen proportions.
+- **Dynamic Island, Lock Screen & Control Center fixes (#25):** Fixed iPhone 7 Plus Control Center Dynamic Split alignment and bottom grid overflow (`65/12`, `sideMargin=55`, compact header), refined Compact Dynamic Island proportions & HIG concentric icon padding (`6s: 84×32`, `7 Plus: 78×29`), added Lock Screen padlock package fallback (`lock@2x-812h.ca`) on 6s & 7 Plus, fixed 6s charging percentage clipping, and stabilized 6s status bar icon scaling.
+- **Messaging upgrades (Desktop GUI & iOS app):** Added native macOS/Linux OS notifications, in-app reply banners, and unread badges on Desktop GUI; local notifications, tab badges, and top reply banners in `yigitzra1n.app` (single non-repeating permission prompt); plus one-click `yigitzra1n` diagnostic/console log and photo attachments in both apps.
+- **Incomplete DSC guard:** Added a clear rebuild error in `build_health_support.py` instead of crashing with `struct.error` on truncated iPhone 8 caches.
+
+### Earlier in v5.4.7
+
+- **Fixed A10 `thermalmonitord` overheating / no-throttling bug (`a10_thermal_fix` v1.1.0):** `patch_thermalmonitord` in `a10_overlay_bins.py` previously pointed at `0x10009d0c8` (the `superclass` slot inside `__DATA,__objc_data`) instead of the `__DATA_CONST,__got` class slot (`0x100080068`), causing `thermalmonitord` to instantiate abstract `CommonProduct` (whose `updateAllThermalLoad:` is a no-op) rather than `tm1999e121298b648399d013196e64b976`, so CPU/GPU/backlight thermal mitigation never triggered. Fixed both in the A10 overlay builder and via in-place OTA (`patch_a10_thermalmonitord` in `yigitzra1n-helper`).
+- **Fixed TrollStore Lite error 175 (`/usr/bin/ldid`):** Linked `/usr/bin/ldid` to `/cores/binpack/usr/bin/ldid` (or `/var/jb/usr/bin/ldid` when installed) in both A10 overlay builds and `yigitzra1n-helper` OTA actions (`a10_sileo_fix` v1.0.1, `fix_jb_apps`, `fix_newterm_login`).
+- **Linux dependency fixes (Arch/CachyOS, Debian & Fedora):** Stopped `pacman -S` from failing when `libirecovery` is AUR-only (`pacman -Si` check + automatic `yay`/`paru` fallback and `openssl-3` / Fedora `openssl3-libs` checks for `libcrypto.so.3`), and skipped `mkfs.hfsplus`/`fsck.hfsplus` preflight checks during `boot`/`doctor`.
+- **Automatic recovery for incomplete/corrupted IPSW downloads (`01_fetch_assets.sh`):** Verifies downloaded `.part` archives before moving them into place and automatically resumes or cleanly re-downloads truncated/corrupted `.ipsw` files instead of failing permanently with `File is not a zip file`.
+- **A10 installer, LLB message, bootlogo, helper & GUI polish:** Added `reboot3(0)` + `syscall(SYS_reboot, 0)` fallback in A10 Stage 1 `OP_REBOOT`, fixed stale LLB error messages printing `--target d101ap` instead of `d101_ios18`, updated `ygr_a10_bootlogo.c` with clean bilinear scaling and `v_rowBytes` stride guard, replaced the static `client_id` fallback in `yigitzra1n-helper` with `arc4random_buf`, and stopped the desktop GUI device pill from freezing on stale `Normal` status while commands run.
+
+### Earlier in v5.4.6
+
+- **Fixed macOS A10 `libusb_exit` deadlock after `bootx` (`a10_boot.py`):** During `Install Step 1/2` (and any A10 `bootx` handoff), when the device re-enumerated on USB right as `PongoSession.close()` called `libusb_exit()`, macOS `libusb-1.0.dylib` could deadlock against its `org.libusb.device-hotplug` thread, hanging `a10_boot.py` forever before `ygr_a10_install.py` could start. Added `_safe_libusb_exit()` (daemon thread with 0.5 s timeout) and skipped `libusb_exit()` after `bootx`.
+- **Increased `patch_pmu.py` device Preboot backup timeout:** Raised `timeout=30` to `timeout=180` for the on-device `cp` + `sync` backup step (`id=10510`).
+
+### Earlier in v5.4.5
+
+- **Password-verified `sudo` bridge for `nosuid` RootFS (iPhone 6s & 7/7 Plus):** Added `ygr_sudo_shim` and updated the `ios16_sshd_launcher` GMR root daemon (`v7_5_sudo_bridge`) so `sudo` works inside NewTerm on `nosuid` mounts (`sudo_bridge 1.0.0` / `a10_sudo_bridge 1.0.0` / `a10_gmr_launcher 1.1.3`). Uses built-in `CommonCrypto` SHA-512 crypt (`$6$`) verification against `master.passwd`, constant-time comparisons, 60 s / 5-attempt rate limiting, 5-min `tty`+`sid`+`ppid` timestamp cache, environment sanitization, and root passthrough to `sudo.real`.
+- **Interactive PTY relay & `sudo su -` compatibility:** Added `openpty` raw PTY forwarding with `SIGWINCH` window-size sync and child `setsid`/`TIOCSCTTY` so `sudo -i` runs with full job control (no `cannot set terminal process group` warnings) and clean `Ctrl-C`, and mapped `sudo su` / `sudo su -` / `sudo su -c` to root shell execution to avoid iOS's unsupported `_setaudit_addr` session failure in Procursus `su`.
+
+### Earlier in v5.4.4
+
+- **NewTerm / terminal `"session ended"` permanent fix (iPhone 6s & 7/7 Plus):** Added `ygr_login_shim` (`setsid`, `TIOCSCTTY`, `tcsetpgrp`, and safe `LANG=C`/`LC_ALL=C` to avoid the unpatched `libreadline8 8.2.0-1` `readline82-001` `SIGSEGV` when `setlocale()` returns `NULL` for locales like `tr_TR.UTF-8` or `C.UTF-8`), delivered in both RootFS builds and OTA (`newterm_login_fix` / `a10_newterm_fix`).
+- **App helper signing & root ownership safety:** Updated `fix_jb_apps_and_tweaks()` in `yigitzra1n-helper` to also ad-hoc/DER-sign helper executables at the root of `.app` bundles (such as `NewTermLoginHelper`), and added `chown 0:0` safety checks for system root directories in `06_build_rootfs.sh` and `fix_newterm_login`.
+- **Fixed `a10_pipeline.py` `NameError`:** Fixed the `dst_out` typo introduced in `v5.4.3` inside `compile_a10_components()` (`id=10424`).
+
+### Earlier in v5.4.3
+
+- **Linux launcher downgrade & `sudo` protection:** Launching an older extracted `yigitzra1n-gui` no longer overwrites a newer `~/.local/share/yigitzra1n` install, `sudo` launches resolve `SUDO_USER` home properly (keeping `HOME` consistent for child processes), `migrate_data_dir_if_empty` no longer deletes destination directories on `opendir` errors, and signal/process-group cleanup prevents orphan child processes.
+- **A10 boot & install reliability:** Stopped `a10_boot.py` from falling through to stage-3 after quarantining a stale LLB bundle, switched `p1-fakefs-rootdev` to use the discovered APFS `dev_prefix`, added `try/finally` unmounts in `ygr_a10_install.py`, prevented `direct <-> iproxy` ping-pong retries, added timeouts/cleanup to `curl` downloads, and guarded `ensure_ipsw_cli` against undersized archives.
+- **A10 `userspace-reboot` backend guard & helper hardening:** Added `is_a10_ios18_host()` / `DevicePlatform.isA10Ios18` guards in `yigitzra1n-helper` and `HelperBridge.swift`, restored `ensure_rootfs_ro()` on error/exit paths, hardened `is_allowed_ota_dst`, and cleaned up pipe file descriptors on helper timeout.
+- **Updater, UI & script hardening:** Fixed `gui/ui/app.js` path-based image sends and `askpass` Escape cancel handling, added safe tarball symlink/type checks and atomic commit writes in `self_update.py`, guarded `subprocess` timeouts across `scripts/`, fixed the `set -u` empty `brew_pkgs` bug in `00_check_env.sh`, and validated `$BUILD_DIR` before `cmd_clean`.
+
+### Earlier in v5.4.2
+
+- **iPhone 7 / 7 Plus CarPlay:** Added missing CarPlay system bundles and LaunchDaemons (`a10_carplay_fix` v1.0.0) so CarPlay Settings and `carkitd` work properly on iOS 18.7.12.
+- **iPhone 7 / 7 Plus Remove / Restore Jailbreak & Wi-Fi safety:** Re-enabled Remove/Restore Jailbreak on A10 (`a10_gmr_launcher` v1.1.2, `yigitzra1n-helper` updates), patched ElleKit `pspawn.dylib` to skip `DriverKit` (`a10_ellekit_fix` v1.0.0), and hid `Userspace Reboot` on A10 because `BCM4355` Wi-Fi requires a kernel reset (use Tethered Boot from your computer after Remove/Restore).
+- **Linux `prepare` & boot hardening:** Fixed missing `IOKit/IOReturn.h` in Linux iPhoneOS 15.6 SDK (`sn2400_charger_daemon.c` build error), added `mkfs.hfsplus` checks, guarded `usbmuxd` recovery timeouts, cleared broken A10 build symlinks, hardened Apple CDN/Procursus downloads, and quarantined stale A10 LLB bundles on nonce mismatch.
+- **On-device `yigitzra1n.app` OTA reliability:** Increased helper timeout for `force-all` / OTA patch installs from 60s to 180s.
+
+### Earlier in v5.4.1
+
+- **iPhone 6s deep sleep (S2R) & charging:** Working A9 Suspend-to-RAM deep sleep with clean wake and reliable charging across sleep/wake cycles.
+- **iPhone 6s video recording & CarPlay:** Fixed Camera video recording save failure and enabled CarPlay support.
+- **iPhone 7 / 7 Plus Bluetooth audio:** Fixed Bluetooth headphones and speakers in `VirtualAudio` without `audiomxd` crashes.
+- **iPhone 7 / 7 Plus overheating & thermal control:** Added missing `CarPlayHalogen.driver` (resolving the ~80% `audiomxd` CPU loop) and switched to native A10 `D101AP`/`D111AP` thermal profiles — also available via OTA in `yigitzra1n.app` (`a10_audio_fix` v1.1.0, `a10_thermal_fix` v1.0.0).
+- **Desktop app & boot reliability:** Bounded window sizing and full-width layout on macOS & Linux, A10 stale-LLB nonce mismatch detection, Linux SDK build fix, and `yigitzra1n.app` UI/OTA improvements.
+
+### Earlier in v5.0
+
+- **iPhone 7 Plus (`D111AP`) & iPhone 7 (`D101AP`) iOS 18.7.12 support (macOS & Linux `x86_64`):** Same `prepare -> install -> boot` workflow, Guided DFU, desktop app, and CLI as iPhone 6s, with real SEP + Touch ID, Intel baseband, camera, Dynamic Island, and pre-installed Sileo/Procursus/ElleKit/`yigitzra1n.app`.
+
 ## Credits
 
 - **Yusuf Aker** ([TikTok: @yusuftech.ipsw](https://www.tiktok.com/@yusuftech.ipsw)) for real Samsung A9 testing and log/key verification.
@@ -221,88 +227,16 @@ Use this at your own risk and always back up your data first. Reach me via the i
 
 **iPhone 6s için iOS 16.7.16, iPhone 7 Plus ve iPhone 7 için iOS 18.7.12 — Masaüstü Uygulaması + CLI, Gerçek SEP, Baseband, Sileo ve `yigitzra1n.app`.**
 
-Apple'ın iOS 15'ten sonra desteğini kestiği cihazlara güncel iOS sürümlerini kurup tethered şekilde açabilmek için yigitzra1n'i yazdım:
+Selamlar, ben Yiğit Ocak. Apple'ın iOS 15'ten sonra desteğini kestiği cihazlara güncel iOS sürümlerini kurup tethered şekilde açabilmek için yigitzra1n'i yazdım:
 - **iPhone 6s (`N71` Samsung ve `N71m` TSMC · A9):** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 16.7.16** (`20H392`).
 - **iPhone 7 Plus Intel (`D111AP` · `iPhone9,4` · A10):** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 18.7.12** (`22H390`).
 - **iPhone 7 Intel (`D101AP` · `iPhone9,3` · A10):** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 18.7.12** (`22H390`).
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
-## v5.4.11 ile neler yeni?
+## v5.4.12 ile neler yeni?
 
-- **Easy DFU / Guided DFU otomatik reboot (iPhone 7 / 7 Plus) ve 2. saniye zamanlaması düzeltildi (`yigitzra1n.sh`, `gui_bridge.py`, `app.js`):** A10 cihazlarda Recovery modundayken `irecovery -c reboot` gönderilmesini engelleyen `is_a10` atlaması kaldırıldı, reboot komutu `sleep_until` sonrasına alınarak 1. saniye yerine tam **2. saniyede** (`t = 2.0 sn`) ateşlenecek şekilde düzeltildi ve masaüstü arayüzünün Manual DFU sayacına da Recovery modunda 2. saniye otomatik reboot (`/api/dfu_reboot`) eklendi.
-- **iPhone 6s Kamera uygulamasının iPad gibi yan dönmesi düzeltildi (#28, `camera_orientation_fix` v1.0.0):** `libn71m_avgestalt.dylib` içinde `com.apple.camera` için `CAMCaptureCapabilities.isSplitScreenSupported -> NO` ve `CAMViewfinderViewController` dikey kilidi eklendi; deklanşör çubuğu sabit kalırken ikonlar ve EXIF yönü doğru dönmeye devam eder. Hem yeni RootFS derlemelerinde hem cihaz içi OTA yaması olarak sunuluyor.
-- **iPhone 6s AOD geçişinde saat ışınlanması düzeltildi (`sb_tweak` v5.4.11):** `aod_lcd_fix` açıkken `SBFLockScreenDateView setTransform:` üzerindeki animasyonsuz `0.97x` küçültme transform'u `1.0` değerine sabitlendi; AOD açılıp kapanırken saat artık zıplamıyor.
-- **iPhone 7 (`D101AP`) `a10_d101_camera_fix` OTA algılama düzeltmesi (`v1.0.1`):** `yigitzra1n-helper` içindeki `a10_d101_camera_needs_fix()` artık `D101`, `J171` ve `J172` dosyalarının tümünde hem arka hem ön kamerayı kontrol ediyor.
-
-### v5.4.10 ile gelenler
-
-- **iPhone 7 (`D101AP`, `iPhone9,3`) `cameracaptured` çökmesi düzeltildi (`a10_d101_camera_fix` v1.0.0):** Tek kameralı iPhone 7'de `stillImageNoiseReductionAndFusionScheme = 1` kaldığı için iOS 18 `CMCapture` eski `BWSISNode` düğümünü oluşturmaya çalışıp `nil` düğüm hatasıyla çöküyordu (`-[BWGraph addNode:error:]`). Hem `a10_overlay_plists.py` içinde hem de cihaz içi OTA yamasında (`fix_a10_d101_camera`) arka ve ön kamera `stillImageNoiseReductionAndFusionScheme = 2` (tek kameralı A10 `J171` GNR) olarak ayarlandı.
-- **iPhone 6s `yigitzra1n.app` hızlı açılış ve güncelleme sonrası otomatik yeniden açılma:** `CommCenter`/`mediaserverd` tam dosya taramaları 64 KB başlık okumasına indirildi, `read_has_sim()` önce önbellekli SIM dosyasını okuyacak (ve 1.5 sn zaman aşımı koyacak) şekilde düzeltildi (`36 sn -> 0.2 sn`), `HelperBridge` seri hale getirildi ve son cihaz durumu açılışta anında gösteriliyor. Uygulama içi güncellemeden sonra `yigitzra1n.app` arka planda `uiopen` ile otomatik tekrar açılıyor.
-- **iPhone 6s `X Gestures` kilit ekranı tarih/saat çakışması ve status bar boyutu düzeltildi (`sb_tweak` v5.4.10):** 667pt ekranlarda `CSProminentLayoutController` tarih/saat üst boşlukları düzeltildi; 6s'te `_UIStatusBarVisualProvider_DynamicSplit` yerel `@2x` simge boyutuna (`normalIconSize = 5`, `expandedIconSize = 11`) çekildi ve `updateDisplayItem:toDynamicallyHidden:scale:` küçültmesi `1.0` değerine sabitlendi.
-- **Uygulama içi üst not şeridi (iOS ve Masaüstü GUI):** Tüm push bildirim kodları ve bildirim izin istekleri kaldırıldı; yerine hem `yigitzra1n.app` hem de masaüstü uygulamasının en üstünde çarpıyla (`×`) kapatılabilen temiz not şeridi eklendi.
-
-### v5.4.9 ile gelenler
-
-- **iPhone 7 / 7 Plus (iOS 18.7.12) uygulama içi sağ status bar kayması düzeltildi:** Kompakt Dynamic Island açıkken herhangi bir uygulamaya girildiğinde SpringBoard'un `SBMainSwitcherWindow` penceresi asimetrik olarak sağa fazladan `26 pt` genişletilmiş `avoidanceFrame` (`162.15 pt, w=119.6 pt`) gönderdiği için sinyal/Wi-Fi/pil simgeleri `+15 pt` sağ kenara itiliyordu. `libyigitzra1n_sb.dylib` artık bu asimetrik switcher `avoidanceFrame` değerini yalnızca SpringBoard içinde normalize ediyor; genişleyen canlı etkinlikler korunuyor ve üçüncü parti uygulamalara hiçbir dylib enjekte edilmiyor.
-
-### v5.4.8 ile gelenler
-
-- **A10 cihaz başına benzersiz `client_id` düzeltmesi (iPhone 7 / 7 Plus):** Mesajlar bölümünde A10 cihazların aynı model kaynaklı `client_id` paylaşmasına yol açan çakışma giderildi. `yigitzra1n-helper` karantinadaki ortak ID'leri otomatik olarak rastgele benzersiz bir kimlikle değiştiriyor ve yeni A10 overlay kurulumları host ID'sini imaja yazıyor.
-- **`iPhone X Gestures` (iPhone 6s iOS 16 ve iPhone 7 / 7 Plus iOS 18):** `yigitzra1n.app` içine yukarı kaydırma, uygulama değiştirici, alt Home Bar ve sağ üstten Denetim Merkezi açan `iPhone X Gestures` anahtarı eklendi; fiziksel Home tuşu, Touch ID ve stok ana ekran ikon oranları korunur.
-- **Dynamic Island, Kilit Ekranı ve Denetim Merkezi düzeltmeleri (#25):** iPhone 7 Plus Denetim Merkezi durum çubuğu hizası ve alt karo taşması giderildi; kompakt ada oranları ve HIG eşmerkezli simge boşlukları (`6s: 84×32`, `7 Plus: 78×29`) yenilendi; 6s ve 7 Plus için eksik kilit ekranı kilit animasyonu (`lock@2x-812h.ca`) eklendi; 6s şarj yüzdesi kırpılması ve sağ durum çubuğu simge ölçeği düzeltildi.
-- **Mesajlaşma yenilikleri (Masaüstü GUI ve iOS uygulaması):** Geliştirici cevapları için masaüstünde macOS/Linux sistem bildirimi + uygulama içi üst şerit + rozet, iOS `yigitzra1n.app` içinde yerel bildirim + sekme rozeti + üst şerit eklendi; her iki uygulamaya da fotoğrafın yanında tek tıkla `yigitzra1n` log dosyası gönderme özelliği eklendi.
-- **Eksik DSC koruması:** `build_health_support.py` içinde yarım kalmış iPhone 8 `dyld_shared_cache` başlığında `struct.error` yerine net yeniden hazırlama uyarısı gösterilir.
-
-### v5.4.7 ile gelenler
-
-- **A10 `thermalmonitord` ısınma ve parlaklık/CPU kısmama hatası düzeltildi (`a10_thermal_fix` v1.1.0):** `a10_overlay_bins.py` içindeki `patch_thermalmonitord` yaması `__DATA_CONST,__got` sınıf girişi (`0x100080068`) yerine `__DATA,__objc_data` içindeki `superclass` slotuna (`0x10009d0c8`) baktığı için `thermalmonitord`, `tm1999e121298b648399d013196e64b976` yerine `updateAllThermalLoad:` metodu boş olan temel `CommonProduct` sınıfını yüklüyordu. Hem A10 overlay üreticisinde hem de cihaz içi OTA (`patch_a10_thermalmonitord`) ile düzeltildi.
-- **TrollStore Lite `error 175` (`/usr/bin/ldid`) düzeltmesi:** A10 overlay'inde ve `yigitzra1n-helper` OTA adımlarında (`a10_sileo_fix` v1.0.1, `fix_jb_apps`, `fix_newterm_login`) `/usr/bin/ldid` bağlantısı `/cores/binpack/usr/bin/ldid` (veya varsa `/var/jb/usr/bin/ldid`) hedefine bağlandı.
-- **Linux bağımlılık düzeltmeleri (Arch/CachyOS, Debian ve Fedora):** `libirecovery` resmi Arch deposunda olmadığında `pacman -S` işleminin tüm kurulumu iptal etmesi engellendi (`pacman -Si` kontrolü, AUR `yay`/`paru` ve `libcrypto.so.3` için `openssl-3`/`openssl3-libs` desteği eklendi); `boot`/`doctor` sırasında gereksiz `mkfs.hfsplus`/`fsck.hfsplus` kontrolü kaldırıldı.
-- **Yarım kalmış/bozuk IPSW indirmeleri için otomatik kurtarma (`01_fetch_assets.sh`):** İndirilen `.part` dosyası taşınmadan önce ZIP doğrulamasından geçer; yarım/bozuk `.ipsw` bulunduğunda `File is not a zip file` hatasında takılmak yerine otomatik olarak kaldığı yerden tamamlar veya silip sıfırdan indirir.
-- **A10 kurucu, LLB mesajı, bootlogo, helper ve GUI iyileştirmeleri:** A10 Aşama 1 `OP_REBOOT` içine `reboot3(0)` ve `syscall(SYS_reboot, 0)` eklendi, eski LLB hata mesajındaki `--target d101ap` yazımı `d101_ios18` yapıldı, `ygr_a10_bootlogo.c` `printf`'siz ve orantılı bilinear ölçekli hale getirildi, `yigitzra1n-helper` sabit `client_id` fallback'i `arc4random_buf` ile değiştirildi ve masaüstü arayüzünde işlem sürerken donan `Normal` cihaz etiketi giderildi.
-
-### v5.4.6 ile gelenler
-
-- **macOS A10 `bootx` sonrası `libusb_exit` deadlock düzeltmesi (`a10_boot.py`):** `Install Step 1/2` ve diğer A10 `bootx` geçişlerinde cihaz tam USB'ye geri gelirken `PongoSession.close()` içindeki `libusb_exit()` çağrısı, macOS `libusb-1.0.dylib` `org.libusb.device-hotplug` thread'iyle kilitlenip `a10_boot.py` sürecini asılı bırakıyordu. `_safe_libusb_exit()` (daemon thread + 0.5 sn zaman aşımı) eklendi ve `bootx` sonrasında `libusb_exit()` atlandı.
-- **`patch_pmu.py` cihaz Preboot yedekleme zaman aşımı:** Cihaz içi `cp` + `sync` yedeği için `timeout=30` değeri `timeout=180` sn yapıldı (`id=10510`).
-
-### v5.4.5 ile gelenler
-
-- **`nosuid` RootFS için parola doğrulamalı `sudo` köprüsü (iPhone 6s ve 7/7 Plus):** `ygr_sudo_shim` eklendi ve `ios16_sshd_launcher` GMR root daemon'ı (`v7_5_sudo_bridge`) güncellendi (`sudo_bridge 1.0.0` / `a10_sudo_bridge 1.0.0` / `a10_gmr_launcher 1.1.3`). `master.passwd` üzerindeki `$6$` hash'lerini yerleşik `CommonCrypto` SHA-512 crypt ile doğrular; sabit zamanlı karşılaştırma, 60 sn / 5 hata kilidi, 5 dk `tty`+`sid`+`ppid` önbelleği, ortam değişkeni temizliği ve `root` için `sudo.real` geçişi içerir.
-- **Etkileşimli PTY aktarımı ve `sudo su -` uyumluluğu:** `openpty` + `SIGWINCH` boyut aktarımı ve `setsid`/`TIOCSCTTY` desteğiyle `sudo -i` tam job control ve düzgün `Ctrl-C` ile çalışır (`cannot set terminal process group` uyarısı yok). Procursus `su` iOS'ta desteklenmeyen `_setaudit_addr` yüzünden oturum açamadığı için `sudo su`, `sudo su -` ve `sudo su -c` komutları doğrudan root shell olarak çalıştırılır.
-
-### v5.4.4 ile gelenler
-
-- **NewTerm / terminal `"session ended"` kalıcı düzeltmesi (iPhone 6s ve 7/7 Plus):** `ygr_login_shim` eklendi (`setsid`, `TIOCSCTTY`, `tcsetpgrp` ve `tr_TR.UTF-8`/`C.UTF-8` gibi dillerde `libreadline8 8.2.0-1` `readline82-001` `SIGSEGV` hatasını önleyen güvenli `LANG=C`/`LC_ALL=C`); hem RootFS derlemelerinde hem OTA'da (`newterm_login_fix` / `a10_newterm_fix`) sunuluyor.
-- **Uygulama helper imzalama ve kök sahiplik güvencesi:** `yigitzra1n-helper` `fix_jb_apps_and_tweaks()` artık `.app` kök dizinindeki yardımcı çalıştırılabilir dosyaları (`NewTermLoginHelper` vb.) da `DER` ile imzalıyor; `06_build_rootfs.sh` ve `fix_newterm_login` içine sistem kök dizinleri için `chown 0:0` kontrolü eklendi.
-- **`a10_pipeline.py` `NameError` düzeltmesi:** `v5.4.3` içinde `compile_a10_components()` satır `39`'daki `dst_out` yazım hatası giderildi (`id=10424`).
-
-### v5.4.3 ile gelenler
-
-- **Linux başlatıcı downgrade ve `sudo` koruması:** Eski bir klasörden açılan `yigitzra1n-gui` artık `~/.local/share/yigitzra1n` içindeki daha yeni sürümü ezmiyor; `sudo` ile açılsa da `SUDO_USER` ev dizini çözülüp alt süreçlere aktarılıyor, `opendir` hatasında `rm -rf` çalışmıyor ve süreç grubu temizliği yetim süreç bırakmıyor.
-- **A10 boot ve kurulum güvenilirliği:** `a10_boot.py` eski LLB karantinasından sonra artık stage-3'e düşmüyor; `ygr_a10_install.py` sabit `disk1s` yerine algılanan `dev_prefix`'i kullanıyor, `/mnt6`/`/mnt8` için `try/finally` unmount ve `direct <-> iproxy` döngü koruması eklendi, `curl` zaman aşımı ve `.part` temizliği sertleştirildi.
-- **A10 `userspace-reboot` backend kilidi ve helper sertleştirmesi:** `yigitzra1n-helper` ve `HelperBridge.swift` içinde A10 koruması eklendi, hata/çıkış yollarına `ensure_rootfs_ro()` konuldu, `is_allowed_ota_dst` symlink/yol kontrolü ve timeout pipe temizliği eklendi.
-- **Güncelleyici, UI ve betik düzeltmeleri:** `gui/ui/app.js` içinde `path` görsel gönderimi ve `askpass` Esc iptali düzeltildi, `self_update.py` tarball symlink/tip kontrolü ve atomik yazma aldı, `scripts/` altındaki `subprocess` timeout'ları sarmalandı, `00_check_env.sh` `set -u` boş array hatası ve `cmd_clean` `$BUILD_DIR` doğrulaması düzeltildi.
-
-### v5.4.2 ile gelenler
-
-- **iPhone 7 / 7 Plus CarPlay:** Eksik CarPlay sistem paketleri ve LaunchDaemon'lar eklendi (`a10_carplay_fix` v1.0.0); iOS 18.7.12 üzerinde CarPlay ayarları ve `carkitd` çalışıyor.
-- **iPhone 7 / 7 Plus Jailbreak Kaldırma / Geri Yükleme ve Wi-Fi güvenliği:** A10 için Remove/Restore Jailbreak yeniden açıldı (`a10_gmr_launcher` v1.1.2, `yigitzra1n-helper` güncellemeleri), ElleKit `pspawn.dylib` içinde `DriverKit` hariç tutuldu (`a10_ellekit_fix` v1.0.0) ve `BCM4355` Wi-Fi çekirdek sıfırlaması gerektirdiği için A10'da `Userspace Reboot` gizlendi (kaldırma/geri yükleme sonrasında bilgisayardan Tethered Boot kullan).
-- **Linux `prepare` ve boot kararlılığı:** Linux iPhoneOS 15.6 SDK içindeki eksik `IOKit/IOReturn.h` sorunu giderildi (`sn2400_charger_daemon.c`), `mkfs.hfsplus` kontrolü eklendi, `usbmuxd` zaman aşımı korundu, kırık A10 symlink temizliği eklendi, Apple CDN/Procursus indirmeleri sertleştirildi ve nonce uyuşmazlığında eski LLB paketleri karantinaya alınıyor.
-- **Cihaz içi `yigitzra1n.app` OTA kararlılığı:** `force-all` / OTA yama kurulumlarında helper zaman aşımı 60s yerine 180s yapıldı.
-
-### v5.4.1 ile gelenler
-
-- **iPhone 6s derin uyku (S2R) ve şarj:** A9 Suspend-to-RAM derin uyku, sorunsuz uyanma ve uyku/uyanma döngülerinde kararlı şarj desteği.
-- **iPhone 6s video kaydı ve CarPlay:** Kamera video kaydetme hatası giderildi ve CarPlay desteği eklendi.
-- **iPhone 7 / 7 Plus Bluetooth ses:** `VirtualAudio` yamasıyla Bluetooth kulaklık ve hoparlör sesi `audiomxd` çökmeden çalışıyor.
-- **iPhone 7 / 7 Plus ısınma ve termal kontrol:** Eksik `CarPlayHalogen.driver` eklendi (`audiomxd` ~%80 CPU döngüsü giderildi) ve yerel A10 `D101AP`/`D111AP` termal profillerine geçildi — `yigitzra1n.app` içinden OTA olarak da yüklenebilir (`a10_audio_fix` v1.1.0, `a10_thermal_fix` v1.0.0).
-- **Masaüstü uygulaması ve boot kararlılığı:** macOS ve Linux için pencere boyut sınırları ve tam genişlik düzeni, A10 eski LLB nonce uyuşmazlığı uyarısı, Linux SDK derleme düzeltmesi ve `yigitzra1n.app` arayüz/OTA iyileştirmeleri.
-
-### v5.0 ile gelenler
-
-- **iPhone 7 Plus (`D111AP`) ve iPhone 7 (`D101AP`) iOS 18.7.12 desteği (macOS & Linux `x86_64`):** iPhone 6s ile aynı `prepare -> install -> boot`, Guided DFU ve masaüstü uygulama akışı; gerçek SEP + Touch ID, Intel baseband, kamera, Dinamik Ada ve gömülü Sileo/Procursus/ElleKit/`yigitzra1n.app`.
+- **iPhone 6s duvar adaptörü / USB-C PD / powerbank şarj olmama sorunu düzeltildi (#23, `usb_charger_dt_fix` v1.0.0 ve `pmu_kernel_dt` v2.6.0):** `04_build_dtree.py` içinde v2.0'dan kalma satırlar normal iOS 16 DeviceTree'sine hâlâ `usb-complex/no-pmu = 1` ve `usb-device/disable-charger-detect = 1` yazıp `function-usb_500_100` ile `function-dock_parent` özelliklerini siliyordu. `v5.4.0` ile native `AppleSN2400Charger` devreye girince, USB Host olmayan duvar adaptörlerinde `AppleSynopsysOTGDevice` adaptör tespitini atlayıp VBUS'ta `5.15 V` olsa bile akımı `0 mA`'da kilitliyordu. Hem `N71mAP` (TSMC) hem `N71AP` (Samsung) için stok USB şarj DeviceTree bağlantıları geri getirildi, canlı iPhone 6s'te duvar adaptörüyle doğrulandı ve hem yeni kurulumlar / `yigitzra1n patch` hem de `yigitzra1n.app` içinden tek tık OTA yaması (`usb_charger_dt_fix`, kurulum sonrası 1 DFU -> Boot gerekir) olarak yayınlandı.
 
 ## Desteklenen cihazlar
 
@@ -416,6 +350,84 @@ Tüm sorumluluk sana ait; başlamadan önce mutlaka yedeğini al. Uygulamadaki *
 
 - **Instagram:** `@ygtxzra1n`
 - **X (Twitter):** `@springboard_app`
+
+## Önceki sürümler
+
+### v5.4.11 ile gelenler
+
+- **Easy DFU / Guided DFU otomatik reboot (iPhone 7 / 7 Plus) ve 2. saniye zamanlaması düzeltildi (`yigitzra1n.sh`, `gui_bridge.py`, `app.js`):** A10 cihazlarda Recovery modundayken `irecovery -c reboot` gönderilmesini engelleyen `is_a10` atlaması kaldırıldı, reboot komutu `sleep_until` sonrasına alınarak 1. saniye yerine tam **2. saniyede** (`t = 2.0 sn`) ateşlenecek şekilde düzeltildi ve masaüstü arayüzünün Manual DFU sayacına da Recovery modunda 2. saniye otomatik reboot (`/api/dfu_reboot`) eklendi.
+- **iPhone 6s Kamera uygulamasının iPad gibi yan dönmesi düzeltildi (#28, `camera_orientation_fix` v1.0.0):** `libn71m_avgestalt.dylib` içinde `com.apple.camera` için `CAMCaptureCapabilities.isSplitScreenSupported -> NO` ve `CAMViewfinderViewController` dikey kilidi eklendi; deklanşör çubuğu sabit kalırken ikonlar ve EXIF yönü doğru dönmeye devam eder. Hem yeni RootFS derlemelerinde hem cihaz içi OTA yaması olarak sunuluyor.
+- **iPhone 6s AOD geçişinde saat ışınlanması düzeltildi (`sb_tweak` v5.4.11):** `aod_lcd_fix` açıkken `SBFLockScreenDateView setTransform:` üzerindeki animasyonsuz `0.97x` küçültme transform'u `1.0` değerine sabitlendi; AOD açılıp kapanırken saat artık zıplamıyor.
+- **iPhone 7 (`D101AP`) `a10_d101_camera_fix` OTA algılama düzeltmesi (`v1.0.1`):** `yigitzra1n-helper` içindeki `a10_d101_camera_needs_fix()` artık `D101`, `J171` ve `J172` dosyalarının tümünde hem arka hem ön kamerayı kontrol ediyor.
+
+### v5.4.10 ile gelenler
+
+- **iPhone 7 (`D101AP`, `iPhone9,3`) `cameracaptured` çökmesi düzeltildi (`a10_d101_camera_fix` v1.0.0):** Tek kameralı iPhone 7'de `stillImageNoiseReductionAndFusionScheme = 1` kaldığı için iOS 18 `CMCapture` eski `BWSISNode` düğümünü oluşturmaya çalışıp `nil` düğüm hatasıyla çöküyordu (`-[BWGraph addNode:error:]`). Hem `a10_overlay_plists.py` içinde hem de cihaz içi OTA yamasında (`fix_a10_d101_camera`) arka ve ön kamera `stillImageNoiseReductionAndFusionScheme = 2` (tek kameralı A10 `J171` GNR) olarak ayarlandı.
+- **iPhone 6s `yigitzra1n.app` hızlı açılış ve güncelleme sonrası otomatik yeniden açılma:** `CommCenter`/`mediaserverd` tam dosya taramaları 64 KB başlık okumasına indirildi, `read_has_sim()` önce önbellekli SIM dosyasını okuyacak (ve 1.5 sn zaman aşımı koyacak) şekilde düzeltildi (`36 sn -> 0.2 sn`), `HelperBridge` seri hale getirildi ve son cihaz durumu açılışta anında gösteriliyor. Uygulama içi güncellemeden sonra `yigitzra1n.app` arka planda `uiopen` ile otomatik tekrar açılıyor.
+- **iPhone 6s `X Gestures` kilit ekranı tarih/saat çakışması ve status bar boyutu düzeltildi (`sb_tweak` v5.4.10):** 667pt ekranlarda `CSProminentLayoutController` tarih/saat üst boşlukları düzeltildi; 6s'te `_UIStatusBarVisualProvider_DynamicSplit` yerel `@2x` simge boyutuna (`normalIconSize = 5`, `expandedIconSize = 11`) çekildi ve `updateDisplayItem:toDynamicallyHidden:scale:` küçültmesi `1.0` değerine sabitlendi.
+- **Uygulama içi üst not şeridi (iOS ve Masaüstü GUI):** Tüm push bildirim kodları ve bildirim izin istekleri kaldırıldı; yerine hem `yigitzra1n.app` hem de masaüstü uygulamasının en üstünde çarpıyla (`×`) kapatılabilen temiz not şeridi eklendi.
+
+### v5.4.9 ile gelenler
+
+- **iPhone 7 / 7 Plus (iOS 18.7.12) uygulama içi sağ status bar kayması düzeltildi:** Kompakt Dynamic Island açıkken herhangi bir uygulamaya girildiğinde SpringBoard'un `SBMainSwitcherWindow` penceresi asimetrik olarak sağa fazladan `26 pt` genişletilmiş `avoidanceFrame` (`162.15 pt, w=119.6 pt`) gönderdiği için sinyal/Wi-Fi/pil simgeleri `+15 pt` sağ kenara itiliyordu. `libyigitzra1n_sb.dylib` artık bu asimetrik switcher `avoidanceFrame` değerini yalnızca SpringBoard içinde normalize ediyor; genişleyen canlı etkinlikler korunuyor ve üçüncü parti uygulamalara hiçbir dylib enjekte edilmiyor.
+
+### v5.4.8 ile gelenler
+
+- **A10 cihaz başına benzersiz `client_id` düzeltmesi (iPhone 7 / 7 Plus):** Mesajlar bölümünde A10 cihazların aynı model kaynaklı `client_id` paylaşmasına yol açan çakışma giderildi. `yigitzra1n-helper` karantinadaki ortak ID'leri otomatik olarak rastgele benzersiz bir kimlikle değiştiriyor ve yeni A10 overlay kurulumları host ID'sini imaja yazıyor.
+- **`iPhone X Gestures` (iPhone 6s iOS 16 ve iPhone 7 / 7 Plus iOS 18):** `yigitzra1n.app` içine yukarı kaydırma, uygulama değiştirici, alt Home Bar ve sağ üstten Denetim Merkezi açan `iPhone X Gestures` anahtarı eklendi; fiziksel Home tuşu, Touch ID ve stok ana ekran ikon oranları korunur.
+- **Dynamic Island, Kilit Ekranı ve Denetim Merkezi düzeltmeleri (#25):** iPhone 7 Plus Denetim Merkezi durum çubuğu hizası ve alt karo taşması giderildi; kompakt ada oranları ve HIG eşmerkezli simge boşlukları (`6s: 84×32`, `7 Plus: 78×29`) yenilendi; 6s ve 7 Plus için eksik kilit ekranı kilit animasyonu (`lock@2x-812h.ca`) eklendi; 6s şarj yüzdesi kırpılması ve sağ durum çubuğu simge ölçeği düzeltildi.
+- **Mesajlaşma yenilikleri (Masaüstü GUI ve iOS uygulaması):** Geliştirici cevapları için masaüstünde macOS/Linux sistem bildirimi + uygulama içi üst şerit + rozet, iOS `yigitzra1n.app` içinde yerel bildirim + sekme rozeti + üst şerit eklendi; her iki uygulamaya da fotoğrafın yanında tek tıkla `yigitzra1n` log dosyası gönderme özelliği eklendi.
+- **Eksik DSC koruması:** `build_health_support.py` içinde yarım kalmış iPhone 8 `dyld_shared_cache` başlığında `struct.error` yerine net yeniden hazırlama uyarısı gösterilir.
+
+### v5.4.7 ile gelenler
+
+- **A10 `thermalmonitord` ısınma ve parlaklık/CPU kısmama hatası düzeltildi (`a10_thermal_fix` v1.1.0):** `a10_overlay_bins.py` içindeki `patch_thermalmonitord` yaması `__DATA_CONST,__got` sınıf girişi (`0x100080068`) yerine `__DATA,__objc_data` içindeki `superclass` slotuna (`0x10009d0c8`) baktığı için `thermalmonitord`, `tm1999e121298b648399d013196e64b976` yerine `updateAllThermalLoad:` metodu boş olan temel `CommonProduct` sınıfını yüklüyordu. Hem A10 overlay üreticisinde hem de cihaz içi OTA (`patch_a10_thermalmonitord`) ile düzeltildi.
+- **TrollStore Lite `error 175` (`/usr/bin/ldid`) düzeltmesi:** A10 overlay'inde ve `yigitzra1n-helper` OTA adımlarında (`a10_sileo_fix` v1.0.1, `fix_jb_apps`, `fix_newterm_login`) `/usr/bin/ldid` bağlantısı `/cores/binpack/usr/bin/ldid` (veya varsa `/var/jb/usr/bin/ldid`) hedefine bağlandı.
+- **Linux bağımlılık düzeltmeleri (Arch/CachyOS, Debian ve Fedora):** `libirecovery` resmi Arch deposunda olmadığında `pacman -S` işleminin tüm kurulumu iptal etmesi engellendi (`pacman -Si` kontrolü, AUR `yay`/`paru` ve `libcrypto.so.3` için `openssl-3`/`openssl3-libs` desteği eklendi); `boot`/`doctor` sırasında gereksiz `mkfs.hfsplus`/`fsck.hfsplus` kontrolü kaldırıldı.
+- **Yarım kalmış/bozuk IPSW indirmeleri için otomatik kurtarma (`01_fetch_assets.sh`):** İndirilen `.part` dosyası taşınmadan önce ZIP doğrulamasından geçer; yarım/bozuk `.ipsw` bulunduğunda `File is not a zip file` hatasında takılmak yerine otomatik olarak kaldığı yerden tamamlar veya silip sıfırdan indirir.
+- **A10 kurucu, LLB mesajı, bootlogo, helper ve GUI iyileştirmeleri:** A10 Aşama 1 `OP_REBOOT` içine `reboot3(0)` ve `syscall(SYS_reboot, 0)` eklendi, eski LLB hata mesajındaki `--target d101ap` yazımı `d101_ios18` yapıldı, `ygr_a10_bootlogo.c` `printf`'siz ve orantılı bilinear ölçekli hale getirildi, `yigitzra1n-helper` sabit `client_id` fallback'i `arc4random_buf` ile değiştirildi ve masaüstü arayüzünde işlem sürerken donan `Normal` cihaz etiketi giderildi.
+
+### v5.4.6 ile gelenler
+
+- **macOS A10 `bootx` sonrası `libusb_exit` deadlock düzeltmesi (`a10_boot.py`):** `Install Step 1/2` ve diğer A10 `bootx` geçişlerinde cihaz tam USB'ye geri gelirken `PongoSession.close()` içindeki `libusb_exit()` çağrısı, macOS `libusb-1.0.dylib` `org.libusb.device-hotplug` thread'iyle kilitlenip `a10_boot.py` sürecini asılı bırakıyordu. `_safe_libusb_exit()` (daemon thread + 0.5 sn zaman aşımı) eklendi ve `bootx` sonrasında `libusb_exit()` atlandı.
+- **`patch_pmu.py` cihaz Preboot yedekleme zaman aşımı:** Cihaz içi `cp` + `sync` yedeği için `timeout=30` değeri `timeout=180` sn yapıldı (`id=10510`).
+
+### v5.4.5 ile gelenler
+
+- **`nosuid` RootFS için parola doğrulamalı `sudo` köprüsü (iPhone 6s ve 7/7 Plus):** `ygr_sudo_shim` eklendi ve `ios16_sshd_launcher` GMR root daemon'ı (`v7_5_sudo_bridge`) güncellendi (`sudo_bridge 1.0.0` / `a10_sudo_bridge 1.0.0` / `a10_gmr_launcher 1.1.3`). `master.passwd` üzerindeki `$6$` hash'lerini yerleşik `CommonCrypto` SHA-512 crypt ile doğrular; sabit zamanlı karşılaştırma, 60 sn / 5 hata kilidi, 5 dk `tty`+`sid`+`ppid` önbelleği, ortam değişkeni temizliği ve `root` için `sudo.real` geçişi içerir.
+- **Etkileşimli PTY aktarımı ve `sudo su -` uyumluluğu:** `openpty` + `SIGWINCH` boyut aktarımı ve `setsid`/`TIOCSCTTY` desteğiyle `sudo -i` tam job control ve düzgün `Ctrl-C` ile çalışır (`cannot set terminal process group` uyarısı yok). Procursus `su` iOS'ta desteklenmeyen `_setaudit_addr` yüzünden oturum açamadığı için `sudo su`, `sudo su -` ve `sudo su -c` komutları doğrudan root shell olarak çalıştırılır.
+
+### v5.4.4 ile gelenler
+
+- **NewTerm / terminal `"session ended"` kalıcı düzeltmesi (iPhone 6s ve 7/7 Plus):** `ygr_login_shim` eklendi (`setsid`, `TIOCSCTTY`, `tcsetpgrp` ve `tr_TR.UTF-8`/`C.UTF-8` gibi dillerde `libreadline8 8.2.0-1` `readline82-001` `SIGSEGV` hatasını önleyen güvenli `LANG=C`/`LC_ALL=C`); hem RootFS derlemelerinde hem OTA'da (`newterm_login_fix` / `a10_newterm_fix`) sunuluyor.
+- **Uygulama helper imzalama ve kök sahiplik güvencesi:** `yigitzra1n-helper` `fix_jb_apps_and_tweaks()` artık `.app` kök dizinindeki yardımcı çalıştırılabilir dosyaları (`NewTermLoginHelper` vb.) da `DER` ile imzalıyor; `06_build_rootfs.sh` ve `fix_newterm_login` içine sistem kök dizinleri için `chown 0:0` kontrolü eklendi.
+- **`a10_pipeline.py` `NameError` düzeltmesi:** `v5.4.3` içinde `compile_a10_components()` satır `39`'daki `dst_out` yazım hatası giderildi (`id=10424`).
+
+### v5.4.3 ile gelenler
+
+- **Linux başlatıcı downgrade ve `sudo` koruması:** Eski bir klasörden açılan `yigitzra1n-gui` artık `~/.local/share/yigitzra1n` içindeki daha yeni sürümü ezmiyor; `sudo` ile açılsa da `SUDO_USER` ev dizini çözülüp alt süreçlere aktarılıyor, `opendir` hatasında `rm -rf` çalışmıyor ve süreç grubu temizliği yetim süreç bırakmıyor.
+- **A10 boot ve kurulum güvenilirliği:** `a10_boot.py` eski LLB karantinasından sonra artık stage-3'e düşmüyor; `ygr_a10_install.py` sabit `disk1s` yerine algılanan `dev_prefix`'i kullanıyor, `/mnt6`/`/mnt8` için `try/finally` unmount ve `direct <-> iproxy` döngü koruması eklendi, `curl` zaman aşımı ve `.part` temizliği sertleştirildi.
+- **A10 `userspace-reboot` backend kilidi ve helper sertleştirmesi:** `yigitzra1n-helper` ve `HelperBridge.swift` içinde A10 koruması eklendi, hata/çıkış yollarına `ensure_rootfs_ro()` konuldu, `is_allowed_ota_dst` symlink/yol kontrolü ve timeout pipe temizliği eklendi.
+- **Güncelleyici, UI ve betik düzeltmeleri:** `gui/ui/app.js` içinde `path` görsel gönderimi ve `askpass` Esc iptali düzeltildi, `self_update.py` tarball symlink/tip kontrolü ve atomik yazma aldı, `scripts/` altındaki `subprocess` timeout'ları sarmalandı, `00_check_env.sh` `set -u` boş array hatası ve `cmd_clean` `$BUILD_DIR` doğrulaması düzeltildi.
+
+### v5.4.2 ile gelenler
+
+- **iPhone 7 / 7 Plus CarPlay:** Eksik CarPlay sistem paketleri ve LaunchDaemon'lar eklendi (`a10_carplay_fix` v1.0.0); iOS 18.7.12 üzerinde CarPlay ayarları ve `carkitd` çalışıyor.
+- **iPhone 7 / 7 Plus Jailbreak Kaldırma / Geri Yükleme ve Wi-Fi güvenliği:** A10 için Remove/Restore Jailbreak yeniden açıldı (`a10_gmr_launcher` v1.1.2, `yigitzra1n-helper` güncellemeleri), ElleKit `pspawn.dylib` içinde `DriverKit` hariç tutuldu (`a10_ellekit_fix` v1.0.0) ve `BCM4355` Wi-Fi çekirdek sıfırlaması gerektirdiği için A10'da `Userspace Reboot` gizlendi (kaldırma/geri yükleme sonrasında bilgisayardan Tethered Boot kullan).
+- **Linux `prepare` ve boot kararlılığı:** Linux iPhoneOS 15.6 SDK içindeki eksik `IOKit/IOReturn.h` sorunu giderildi (`sn2400_charger_daemon.c`), `mkfs.hfsplus` kontrolü eklendi, `usbmuxd` zaman aşımı korundu, kırık A10 symlink temizliği eklendi, Apple CDN/Procursus indirmeleri sertleştirildi ve nonce uyuşmazlığında eski LLB paketleri karantinaya alınıyor.
+- **Cihaz içi `yigitzra1n.app` OTA kararlılığı:** `force-all` / OTA yama kurulumlarında helper zaman aşımı 60s yerine 180s yapıldı.
+
+### v5.4.1 ile gelenler
+
+- **iPhone 6s derin uyku (S2R) ve şarj:** A9 Suspend-to-RAM derin uyku, sorunsuz uyanma ve uyku/uyanma döngülerinde kararlı şarj desteği.
+- **iPhone 6s video kaydı ve CarPlay:** Kamera video kaydetme hatası giderildi ve CarPlay desteği eklendi.
+- **iPhone 7 / 7 Plus Bluetooth ses:** `VirtualAudio` yamasıyla Bluetooth kulaklık ve hoparlör sesi `audiomxd` çökmeden çalışıyor.
+- **iPhone 7 / 7 Plus ısınma ve termal kontrol:** Eksik `CarPlayHalogen.driver` eklendi (`audiomxd` ~%80 CPU döngüsü giderildi) ve yerel A10 `D101AP`/`D111AP` termal profillerine geçildi — `yigitzra1n.app` içinden OTA olarak da yüklenebilir (`a10_audio_fix` v1.1.0, `a10_thermal_fix` v1.0.0).
+- **Masaüstü uygulaması ve boot kararlılığı:** macOS ve Linux için pencere boyut sınırları ve tam genişlik düzeni, A10 eski LLB nonce uyuşmazlığı uyarısı, Linux SDK derleme düzeltmesi ve `yigitzra1n.app` arayüz/OTA iyileştirmeleri.
+
+### v5.0 ile gelenler
+
+- **iPhone 7 Plus (`D111AP`) ve iPhone 7 (`D101AP`) iOS 18.7.12 desteği (macOS & Linux `x86_64`):** iPhone 6s ile aynı `prepare -> install -> boot`, Guided DFU ve masaüstü uygulama akışı; gerçek SEP + Touch ID, Intel baseband, kamera, Dinamik Ada ve gömülü Sileo/Procursus/ElleKit/`yigitzra1n.app`.
 
 ## Teşekkürler
 

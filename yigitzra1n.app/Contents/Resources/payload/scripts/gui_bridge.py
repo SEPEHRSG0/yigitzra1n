@@ -7,6 +7,8 @@ import codecs
 import errno
 import fcntl
 import hashlib
+import html
+import http.cookiejar
 import json
 import mimetypes
 import os
@@ -92,6 +94,10 @@ TELEMETRY_MSGS_URL = os.environ.get("YIGITZRA1N_MESSAGES_URL", "https://telemetr
 TELEMETRY_MSG_FILE_URL = os.environ.get("YIGITZRA1N_MESSAGE_FILE_URL", "https://telemetry.yigitz.com/v1/message_file")
 TELEMETRY_MSG_ATTACH_URL = os.environ.get("YIGITZRA1N_MESSAGE_ATTACH_URL", "https://telemetry.yigitz.com/v1/message_attachment")
 TELEMETRY_NOTIFS_URL = os.environ.get("YIGITZRA1N_NOTIFICATIONS_URL", "https://telemetry.yigitz.com/v1/notifications")
+TELEMETRY_CLAIM_LINK_URL = os.environ.get("YIGITZRA1N_CLAIM_LINK_URL", "https://telemetry.yigitz.com/v1/claim_link")
+YIGITZRA1N_SITE_URL = os.environ.get("YIGITZRA1N_SITE_URL", "https://yigitzra1n.com/")
+YIGITZRA1N_GUIDE_URL = os.environ.get("YIGITZRA1N_GUIDE_URL", "https://yigitzra1n.com/guide.html")
+YIGITZRA1N_FORUM_HOME_URL = os.environ.get("YIGITZRA1N_FORUM_URL", "https://yigitzra1n.com/forum/")
 
 IMAGE_ATTACH_EXTS = {
     ".png": "image/png",
@@ -209,6 +215,323 @@ def save_sender_name(name: str) -> None:
     p = sender_name_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(name.strip()[:40] + "\n", encoding="utf-8")
+
+
+def forum_tokens_path() -> Path:
+    cfg = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+    return cfg / "yigitzra1n" / "forum_device_tokens.json"
+
+
+def load_forum_device_token(cid: str) -> str:
+    p = forum_tokens_path()
+    if not p.is_file():
+        return ""
+    try:
+        obj = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+        if isinstance(obj, dict):
+            tok = str(obj.get(cid) or "").strip().lower()
+            if re.fullmatch(r"[0-9a-f]{64}", tok):
+                return tok
+    except Exception:
+        pass
+    return ""
+
+
+def save_forum_device_token(cid: str, token: str) -> None:
+    tok = token.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", tok):
+        return
+    p = forum_tokens_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(p.parent, 0o700)
+    except OSError:
+        pass
+    data_map: dict[str, str] = {}
+    if p.is_file():
+        try:
+            old = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(old, dict):
+                data_map = {str(k): str(v) for k, v in old.items()}
+        except Exception:
+            pass
+    data_map[cid] = tok
+    tmp = p.with_suffix(".json.tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, (json.dumps(data_map, sort_keys=True) + "\n").encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, p)
+    try:
+        os.chmod(p, 0o600)
+    except OSError:
+        pass
+
+
+def _open_external_url(url: str) -> bool:
+    clean = (url or "").strip()
+    if not re.match(r"^https?://[^\s\x00-\x1f\x7f]+$", clean):
+        return False
+    try:
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", clean], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        if shutil.which("xdg-open"):
+            subprocess.Popen(["xdg-open", clean], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _extract_html_errors(page_html: str) -> str:
+    errs: list[str] = []
+    for m in re.finditer(r'<p[^>]*class="[^"]*error[^"]*"[^>]*>(.*?)</p>', page_html, re.S | re.I):
+        t = html.unescape(re.sub(r"<[^>]+>", " ", m.group(1)))
+        t = re.sub(r"\s+", " ", t).strip()
+        if t and t not in errs:
+            errs.append(t)
+    for ul in re.finditer(r'<ul[^>]*class="[^"]*errorlist[^"]*"[^>]*>(.*?)</ul>', page_html, re.S | re.I):
+        for li in re.finditer(r"<li[^>]*>(.*?)</li>", ul.group(1), re.S | re.I):
+            t = html.unescape(re.sub(r"<[^>]+>", " ", li.group(1)))
+            t = re.sub(r"\s+", " ", t).strip()
+            if t and t not in errs:
+                errs.append(t)
+    return " ".join(errs[:3])
+
+
+def _extract_input_value(page_html: str, name: str) -> str:
+    m = re.search(
+        rf'<input[^>]*\bname=["\']{re.escape(name)}["\'][^>]*\bvalue=["\']([^"\']*)["\']',
+        page_html,
+        re.I,
+    )
+    if not m:
+        m = re.search(
+            rf'<input[^>]*\bvalue=["\']([^"\']*)["\'][^>]*\bname=["\']{re.escape(name)}["\']',
+            page_html,
+            re.I,
+        )
+    return html.unescape(m.group(1)) if m else ""
+
+
+def fetch_forum_portal_state(cid: str) -> tuple[int, dict]:
+    code, res = request_forum_claim_link(cid, open_browser=False)
+    if code != 200 or not res.get("ok"):
+        return code, res
+    url = str(res["url"])
+    parsed = urllib.parse.urlsplit(url)
+    origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else ""
+    forum_url = f"{origin}/forum/" if origin else YIGITZRA1N_FORUM_HOME_URL
+    mode = "unknown"
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "yigitzra1n-gui/1.0", "Accept-Language": "en"},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            page = resp.read().decode("utf-8", errors="replace")
+        if re.search(r'name=["\']action["\'][^>]*value=["\']login["\']', page, re.I):
+            mode = "login"
+        elif re.search(r'name=["\']action["\'][^>]*value=["\']claim["\']', page, re.I):
+            mode = "claim"
+        elif re.search(r'name=["\']action["\'][^>]*value=["\']lookup["\']', page, re.I):
+            mode = "lookup"
+    except Exception:
+        mode = "unknown"
+    return 200, {
+        "ok": True,
+        "client_id": cid.strip().lower(),
+        "mode": mode,
+        "url": url,
+        "forum_url": forum_url,
+        "registered": bool(res.get("registered")),
+    }
+
+
+def create_forum_account(cid: str, username: str, password1: str, password2: str) -> tuple[int, dict]:
+    cid_clean = (cid or "").strip().lower()
+    uname = (username or "").strip()
+    if not re.fullmatch(r"[a-zA-Z0-9_]{3,24}", uname):
+        return 400, {"ok": False, "error": "invalid_username", "message": "Username must be 3–24 characters (letters A–Z, digits, or underscore)."}
+    if len(password1 or "") < 12 or len(password1 or "") > 512:
+        return 400, {"ok": False, "error": "invalid_password", "message": "Password must be at least 12 characters long."}
+    if password1 != password2:
+        return 400, {"ok": False, "error": "password_mismatch", "message": "Passwords do not match."}
+
+    code, res = request_forum_claim_link(cid_clean, open_browser=False)
+    if code != 200 or not res.get("ok"):
+        return code, res
+
+    signed_url = str(res["url"])
+    parsed = urllib.parse.urlsplit(signed_url)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    post_url = f"{origin}/forum/id/{cid_clean}/"
+    forum_url = f"{origin}/forum/"
+
+    cj = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+    try:
+        greq = urllib.request.Request(
+            signed_url,
+            headers={"User-Agent": "yigitzra1n-gui/1.0", "Accept-Language": "en"},
+            method="GET",
+        )
+        with opener.open(greq, timeout=12) as gresp:
+            ghtml = gresp.read().decode("utf-8", errors="replace")
+    except Exception:
+        return 503, {"ok": False, "error": "forum_unreachable", "message": "Could not reach the forum portal. Please try again."}
+
+    if re.search(r'name=["\']action["\'][^>]*value=["\']login["\']', ghtml, re.I):
+        return 409, {
+            "ok": False,
+            "error": "already_claimed",
+            "mode": "login",
+            "message": "This yigitzra1n ID already has a forum account. Click Open Forum & My Data to sign in.",
+        }
+
+    csrf = _extract_input_value(ghtml, "csrfmiddlewaretoken")
+    sig_ts = _extract_input_value(ghtml, "ts")
+    sig_val = _extract_input_value(ghtml, "sig")
+    if not csrf or not sig_ts or not sig_val:
+        err_msg = _extract_html_errors(ghtml) or "Could not initialize the forum signup form. Please open in browser instead."
+        return 502, {"ok": False, "error": "claim_form_missing", "message": err_msg}
+
+    form_body = urllib.parse.urlencode(
+        {
+            "csrfmiddlewaretoken": csrf,
+            "action": "claim",
+            "ts": sig_ts,
+            "sig": sig_val,
+            "username": uname,
+            "password1": password1,
+            "password2": password2,
+        }
+    ).encode("utf-8")
+    preq = urllib.request.Request(
+        post_url,
+        data=form_body,
+        headers={
+            "User-Agent": "yigitzra1n-gui/1.0",
+            "Accept-Language": "en",
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Referer": signed_url,
+            "Origin": origin,
+        },
+        method="POST",
+    )
+    try:
+        with opener.open(preq, timeout=12) as presp:
+            final_url = presp.geturl() or ""
+            phtml = presp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as he:
+        err_html = ""
+        try:
+            err_html = he.read().decode("utf-8", errors="replace")
+        except Exception:
+            pass
+        if he.code == 429:
+            return 429, {"ok": False, "error": "rate_limited", "message": "Too many account creation attempts. Please try again later."}
+        err_msg = _extract_html_errors(err_html) or f"Account creation failed (HTTP {he.code})."
+        return (he.code if 400 <= he.code < 600 else 502), {"ok": False, "error": "signup_failed", "message": err_msg}
+    except Exception:
+        return 503, {"ok": False, "error": "network_error", "message": "Could not reach the forum portal. Please try again."}
+
+    if "/forum/my-data" in final_url or "Account created" in phtml or "Hesabın oluşturuldu" in phtml:
+        return 200, {
+            "ok": True,
+            "created": True,
+            "mode": "login",
+            "username": uname,
+            "url": post_url,
+            "forum_url": forum_url,
+        }
+    err_msg = _extract_html_errors(phtml) or "Could not create account. Check username and password requirements."
+    return 400, {"ok": False, "error": "validation_error", "message": err_msg}
+
+
+def request_forum_claim_link(cid: str, open_browser: bool = True) -> tuple[int, dict]:
+    cid_clean = (cid or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{16,32}", cid_clean):
+        return 400, {"ok": False, "error": "invalid_client_id", "message": "Could not derive a valid support ID."}
+    payload: dict[str, str] = {"client_id": cid_clean}
+    saved_tok = load_forum_device_token(cid_clean)
+    if saved_tok:
+        payload["device_token"] = saved_tok
+    req = urllib.request.Request(
+        TELEMETRY_CLAIM_LINK_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "yigitzra1n-gui/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        body = json.loads(raw) if raw.strip() else {}
+    except urllib.error.HTTPError as he:
+        err_raw = ""
+        try:
+            err_raw = he.read().decode("utf-8", errors="replace")
+        except Exception:
+            pass
+        try:
+            err_obj = json.loads(err_raw) if err_raw.strip() else {}
+        except Exception:
+            err_obj = {}
+        err_code = str(err_obj.get("error") or f"http_{he.code}")
+        srv_msg = str(err_obj.get("message") or "").strip()
+        if he.code == 403 and err_code == "client_update_required":
+            msg = srv_msg or "Please update yigitzra1n to the latest version to access the forum."
+            return 403, {"ok": False, "error": err_code, "message": msg}
+        if he.code == 403 and err_code in ("device_token_required", "invalid_device_token"):
+            msg = (
+                f"Local device token is missing or reset. Ask for a new setup link in Support Messages, "
+                f"or sign in with your password at /forum/id/{cid_clean}/."
+            )
+            return 403, {"ok": False, "error": err_code, "message": msg, "client_id": cid_clean}
+        if he.code == 429 or err_code == "rate_limited":
+            retry_s = int(err_obj.get("retry_after") or 30)
+            msg = f"Too many requests. Try again in {retry_s} seconds."
+            return 429, {"ok": False, "error": "rate_limited", "retry_after": retry_s, "message": msg}
+        msg = srv_msg or f"Forum server returned HTTP {he.code}. Please try again."
+        return (he.code if 400 <= he.code < 600 else 502), {"ok": False, "error": err_code, "message": msg}
+    except Exception:
+        return 503, {"ok": False, "error": "network_error", "message": "Could not reach the forum server. Please try again."}
+
+    url = str(body.get("url") or "").strip()
+    if not body.get("ok") or not re.match(r"^https?://[^\s\x00-\x1f\x7f]+$", url):
+        return 502, {"ok": False, "error": "invalid_url", "message": "Forum server returned an invalid link."}
+
+    registered = bool(body.get("registered"))
+    new_tok = str(body.get("device_token") or "").strip().lower()
+    if registered and re.fullmatch(r"[0-9a-f]{64}", new_tok):
+        save_forum_device_token(cid_clean, new_tok)
+
+    if open_browser:
+        try:
+            if sys.platform == "darwin":
+                subprocess.Popen(["open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            elif shutil.which("xdg-open"):
+                subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+
+    return 200, {
+        "ok": True,
+        "url": url,
+        "registered": registered,
+        "expires_in": int(body.get("expires_in") or 900),
+    }
 
 def find_tool(root_dir: Path, name: str) -> str:
     extra_dirs: list[Path] = []
@@ -1290,6 +1613,46 @@ def make_handler(state: BridgeState, ui_dir: Path):
                 elif shutil.which("xdg-open"):
                     subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 self._send_json(200, {"ok": True})
+                return
+
+            if path == "/api/forum_claim_link":
+                cid = derive_client_id()
+                open_browser = bool(data.get("open_browser", True))
+                code, resp_obj = request_forum_claim_link(cid, open_browser=open_browser)
+                self._send_json(code, resp_obj)
+                return
+
+            if path == "/api/forum_status":
+                cid = derive_client_id()
+                code, resp_obj = fetch_forum_portal_state(cid)
+                self._send_json(code, resp_obj)
+                return
+
+            if path == "/api/forum_create_account":
+                cid = derive_client_id()
+                code, resp_obj = create_forum_account(
+                    cid,
+                    str(data.get("username") or ""),
+                    str(data.get("password1") or ""),
+                    str(data.get("password2") or ""),
+                )
+                self._send_json(code, resp_obj)
+                return
+
+            if path == "/api/open_site":
+                ok = _open_external_url(YIGITZRA1N_SITE_URL)
+                self._send_json(200 if ok else 500, {"ok": ok, "url": YIGITZRA1N_SITE_URL})
+                return
+
+            if path == "/api/open_guide":
+                ok = _open_external_url(YIGITZRA1N_GUIDE_URL)
+                self._send_json(200 if ok else 500, {"ok": ok, "url": YIGITZRA1N_GUIDE_URL})
+                return
+
+            if path == "/api/open_forum_home":
+                target_url = str(data.get("url") or "").strip() or YIGITZRA1N_FORUM_HOME_URL
+                ok = _open_external_url(target_url)
+                self._send_json(200 if ok else 400, {"ok": ok, "url": target_url})
                 return
 
             if path == "/api/notify":

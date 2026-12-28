@@ -14,11 +14,11 @@
 		</data>
 		<key>Resources/payload/README.md</key>
 		<data>
-		HJrQH9h7MuqdzyoZlf5kMLQh6+M=
+		g5G6603QRV3mKlq5yu90yB8zOqA=
 		</data>
 		<key>Resources/payload/VERSION</key>
 		<data>
-		+Sn6YpzGDlpeP1t0ZUjP5NyGQjA=
+		1M6ZKHp18UJlk7Iy7aZ3/xujEN8=
 		</data>
 		<key>Resources/payload/config/firmware_urls.env</key>
 		<data>
@@ -58,7 +58,7 @@
 		</data>
 		<key>Resources/payload/gui/ui/app.js</key>
 		<data>
-		EJiP3ErRvalEp2PuhWoSWUX++pY=
+		H2QlL6u5RWYEcaop0A3wRnXFPwE=
 		</data>
 		<key>Resources/payload/gui/ui/icon.png</key>
 		<data>
@@ -66,7 +66,7 @@
 		</data>
 		<key>Resources/payload/gui/ui/index.html</key>
 		<data>
-		wR5JR/BMy3hVoK656D81nkUrDM4=
+		vix4fHvFVh86qrrcVouv6kdSHbo=
 		</data>
 		<key>Resources/payload/gui/ui/iphone6s.png</key>
 		<data>
@@ -82,7 +82,7 @@
 		</data>
 		<key>Resources/payload/gui/ui/style.css</key>
 		<data>
-		qddJ+cxs33bDC4/CntbJKfgEdmw=
+		xyBm7qD+8vr2ryE8kvvIj+TsxXc=
 		</data>
 		<key>Resources/payload/scripts/00_check_env.sh</key>
 		<data>
@@ -134,7 +134,7 @@
 		</data>
 		<key>Resources/payload/scripts/build_yigitzra1n_app.py</key>
 		<data>
-		Jsgmpf92B6sE8Qkv3KWz2iRLbhQ=
+		7qsSwBu/PusQxxPvMtPanw2z1zA=
 		</data>
 		<key>Resources/payload/scripts/cs42l71_symbol_map.json</key>
 		<data>
@@ -162,7 +162,7 @@
 		</data>
 		<key>Resources/payload/scripts/gui_bridge.py</key>
 		<data>
-		k0XjE5QJrfHR3SpDVFK8QxfN2FU=
+		YgUYwZ5HaVSsHTvNP1svPYfaCVM=
 		</data>
 		<key>Resources/payload/scripts/inject_dylib.py</key>
 		<data>
@@ -366,7 +366,7 @@
 		</data>
 		<key>Resources/payload/src/libyigitzra1n_sb.m</key>
 		<data>
-		++BTN8zRdJeHfMnNr46XWLwvNbk=
+		ZBaDPKJQlC+D5jsGYWrsHzA7rFc=
 		</data>
 		<key>Resources/payload/src/local_server.py</key>
 		<data>
@@ -410,7 +410,7 @@
 		</data>
 		<key>Resources/payload/src/yigitzra1n_app/AppState.swift</key>
 		<data>
-		vsVVs4Q890kV1HzTVJTKpxJFwAI=
+		RluFMuPcizdaIYbQWRA6kuXYK7A=
 		</data>
 		<key>Resources/payload/src/yigitzra1n_app/DeviceView.swift</key>
 		<data>
@@ -426,11 +426,11 @@
 		</data>
 		<key>Resources/payload/src/yigitzra1n_app/MessagesView.swift</key>
 		<data>
-		wf1Nq3FRwUJrxIe9Gqsmv9e2GDY=
+		FhDfP+In56oo8q6m8MRbIpkscNU=
 		</data>
 		<key>Resources/payload/src/yigitzra1n_app/NetworkService.swift</key>
 		<data>
-		eIQQHe2Ru3L7MWCKt3mAHbdDl8Y=
+		/oP2w67FHKfD4BMjdk24AInnLEY=
 		</data>
 		<key>Resources/payload/src/yigitzra1n_app/UpdatesView.swift</key>
 		<data>
@@ -657,14 +657,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			9niHwGfgdkLy36Yi+qKlzvKjLBZMfwS5kb56P+PVnqg=
+			2NDp0IWnfgCU8Qcq92e/pl6knuVOah3i1x5MRUI+ZaQ=
 			</data>
 		</dict>
 		<key>Resources/payload/VERSION</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			bTpnXwMNw0nlw3l4uHqD+NigU80sgcs5Tj8fRNxl24E=
+			5dpfekjf03IESNm6KB3HZqcpbDpGiOM7TFEkRgMDupU=
 			</data>
 		</dict>
 		<key>Resources/payload/config/firmware_urls.env</key>
@@ -734,7 +734,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			sphdWK8EDUCxeUomWu/lkg23rldcfhpb3p1tM+38GvA=
+			iPxhZBGGvsNDfMxHq4/sXZL55THzvg1r4vQdmMzA8QU=
 			</data>
 		</dict>
 		<key>Resources/payload/gui/ui/icon.png</key>
@@ -748,7 +748,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			aDm5ppx3M83hVsbBeCc6pI3oNH+78uobdTK9a/KdUSs=
+			fo6vwwKjFwin/Dmpz9GyZYR6HR/QBUzJ6iBHLI4jMDM=
 			</data>
 		</dict>
 		<key>Resources/payload/gui/ui/iphone6s.png</key>
@@ -776,7 +776,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			zJruj2NlN5siJ+B6Ahy3wFTHE2IlXOokA80DakfGd24=
+			ZOUqLWZca64Zsk5+ujTpI0+GxOr0y8qHIPVEhbFOo14=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/00_check_env.sh</key>
@@ -867,7 +867,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			bXIoX0gWfTSrMBWsYZEODL1R1ACmF2pZe2P8W0EUEms=
+			3KUdcfEIpSTxLcaLb04Vfmf+NL1dKC7d4ltJ44huYxs=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/cs42l71_symbol_map.json</key>
@@ -916,7 +916,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			TyxKmauswdqxzDETDm7mJ3NXEKYf955gXioktxJ9ZYs=
+			PCpa2vrog4KVcnBDt9WAurB/E6G7c843BvK8JlopgfI=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/inject_dylib.py</key>
@@ -1273,7 +1273,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			X9SSmMmFJpuWDF3hXddY4poUzwK+WkvScSKE/dvrWa8=
+			eM9KkVvqSM7iDvUWw2265a8Lx0zzd4l5Le+mmXZWpAk=
 			</data>
 		</dict>
 		<key>Resources/payload/src/local_server.py</key>
@@ -1350,7 +1350,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			f/Y+A6S51HT501TjoEOsf8R6L4R+w2z8SDhpJUO0joI=
+			q+F/S22CZIQa947i6bgK/mc+f/5+xMz3txEUn6Ih+dI=
 			</data>
 		</dict>
 		<key>Resources/payload/src/yigitzra1n_app/DeviceView.swift</key>
@@ -1378,14 +1378,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			2fXAnDQFjqxtzxaZyIDOXa3rWU195KKSZ2AoMD0ZF+A=
+			lFm3FrwxtBoboe6CewX73gPm/joxl8ndzvCsyIRjnOA=
 			</data>
 		</dict>
 		<key>Resources/payload/src/yigitzra1n_app/NetworkService.swift</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			1YpuDQlhvtGi68VUzJy3GF3zjY9LSZYx/5DNRJ2hBkQ=
+			sjItx9ItJZC1055e7WEQ76/GiR9T9jjFUu9kdGDAN/c=
 			</data>
 		</dict>
 		<key>Resources/payload/src/yigitzra1n_app/UpdatesView.swift</key>

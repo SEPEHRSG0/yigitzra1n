@@ -45,6 +45,11 @@
           <span>Messages</span>
           <span class="unread-count mono" id="msg-unread-badge" hidden>0</span>
         </button>
+        <button type="button" role="tab" class="nav-btn" data-tab="forum" aria-selected="false">Forum</button>
+        <button type="button" class="nav-link-btn" id="nav-guide-btn">
+          <span>Guide</span>
+          <span class="nav-ext-arrow" aria-hidden="true">↗</span>
+        </button>
       </nav>
 
       <dl class="sb-facts mono">
@@ -58,6 +63,10 @@
           <dt>ID</dt>
           <dd class="fact-id-cell">
             <span id="fact-client-id">-</span>
+            <button type="button" class="id-eye-btn" aria-label="Show support ID" aria-pressed="false" title="Show / hide ID">
+              <svg class="eye-open" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+              <svg class="eye-closed" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+            </button>
             <span class="copy">
               <button type="button" class="link-btn copy-button" command="--copy" commandfor="fact-client-id" aria-label="Copy support ID">Copy</button>
               <span class="copy-tip" role="status"></span>
@@ -115,6 +124,10 @@
               </div>
               <div class="guide-hint visually-hidden" id="guide-hint"></div>
             </div>
+            <button type="button" class="hero-site-link mono" id="btn-open-site" aria-label="Open yigitzra1n.com">
+              <span>yigitzra1n.com</span>
+              <span aria-hidden="true">↗</span>
+            </button>
           </div>
 
           <div class="action-list">
@@ -244,10 +257,15 @@
           <div class="chat-bar">
             <div class="chat-bar-left">
               <span class="mono muted">ID <strong id="msg-id-value" class="mono">-</strong></span>
+              <button type="button" class="id-eye-btn" aria-label="Show support ID" aria-pressed="false" title="Show / hide ID">
+                <svg class="eye-open" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="eye-closed" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+              </button>
               <span class="copy">
                 <button type="button" class="link-btn copy-button" command="--copy" commandfor="msg-id-value" aria-label="Copy support ID">Copy</button>
                 <span class="copy-tip" role="status"></span>
               </span>
+              <button type="button" class="btn btn-quiet" id="btn-open-forum-msg">Open in Forum</button>
             </div>
             <div class="chat-bar-right">
               <label for="msg-name-input" class="visually-hidden">Optional handle</label>
@@ -303,6 +321,88 @@
               <div id="crash-status" class="crash-status muted">Scanning device logs...</div>
               <div id="crash-list" class="crash-list"></div>
             </aside>
+          </div>
+        </section>
+
+        <section id="tab-forum" class="pane pane-forum" hidden>
+          <div class="forum-wrap">
+            <header class="forum-head">
+              <div>
+                <h1 class="forum-title">yigitzra1n Forum &amp; My Data</h1>
+                <p class="forum-desc muted">
+                  Join the yigitzra1n community forum to browse device-specific troubleshooting, share guides, and access your support messages, crash logs, and notices on the web using your yigitzra1n ID. No email required.
+                </p>
+              </div>
+              <div class="forum-head-actions">
+                <button type="button" class="btn btn-quiet" id="btn-forum-browse">Browse Forum ↗</button>
+                <button type="button" class="btn btn-quiet" id="btn-forum-guide">Install Guide ↗</button>
+              </div>
+            </header>
+
+            <div class="forum-id-strip">
+              <span class="muted">Support ID</span>
+              <strong id="forum-id-value" class="mono">-</strong>
+              <button type="button" class="id-eye-btn" aria-label="Show support ID" aria-pressed="false" title="Show / hide ID">
+                <svg class="eye-open" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="eye-closed" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+              </button>
+              <span class="copy">
+                <button type="button" class="link-btn copy-button" command="--copy" commandfor="forum-id-value" aria-label="Copy support ID">Copy</button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+              <span class="forum-status-text mono muted" id="forum-account-state">Checking account status...</span>
+              <button type="button" class="btn btn-quiet btn-xs" id="btn-forum-refresh">Refresh</button>
+            </div>
+
+            <div id="forum-error" class="forum-alert forum-alert-err" hidden></div>
+            <div id="forum-success" class="forum-alert forum-alert-ok" hidden></div>
+
+            <div id="forum-claim-card" class="forum-card" hidden>
+              <h2 class="forum-card-title">Create your forum account</h2>
+              <p class="muted forum-card-sub">
+                Link a username and password directly to this yigitzra1n ID. Your logs and support messages remain private until you set a password.
+              </p>
+              <form id="forum-signup-form" class="forum-form" autocomplete="off">
+                <div class="forum-field">
+                  <label for="forum-username">Public username</label>
+                  <input id="forum-username" class="input" type="text" minlength="3" maxlength="24" pattern="[a-zA-Z0-9_]{3,24}" placeholder="3-24 letters, digits, or _" required>
+                </div>
+                <div class="forum-field-row">
+                  <div class="forum-field">
+                    <label for="forum-pass1">Password</label>
+                    <input id="forum-pass1" class="input" type="password" minlength="12" maxlength="512" placeholder="At least 12 characters" required>
+                  </div>
+                  <div class="forum-field">
+                    <label for="forum-pass2">Repeat password</label>
+                    <input id="forum-pass2" class="input" type="password" minlength="12" maxlength="512" placeholder="Repeat password" required>
+                  </div>
+                </div>
+                <div class="forum-form-actions">
+                  <button type="submit" class="btn btn-primary" id="btn-forum-create">Create Forum Account</button>
+                  <button type="button" class="btn btn-quiet" id="btn-forum-open-claim">Open Setup in Browser ↗</button>
+                </div>
+              </form>
+            </div>
+
+            <div id="forum-linked-card" class="forum-card" hidden>
+              <h2 class="forum-card-title">Account linked</h2>
+              <p class="muted forum-card-sub">
+                This yigitzra1n ID is linked to a forum account. Open the forum portal in your browser to sign in and view your messages, logs, and topics.
+              </p>
+              <div class="forum-form-actions">
+                <button type="button" class="btn btn-primary" id="btn-forum-open-portal">Open Forum &amp; My Data ↗</button>
+              </div>
+            </div>
+
+            <div id="forum-fallback-card" class="forum-card" hidden>
+              <h2 class="forum-card-title">Open Forum &amp; My Data</h2>
+              <p class="muted forum-card-sub">
+                Generate a fresh 15-minute signed link and open your yigitzra1n ID portal directly in your browser.
+              </p>
+              <div class="forum-form-actions">
+                <button type="button" class="btn btn-primary" id="btn-forum-open-fallback">Open in Browser ↗</button>
+              </div>
+            </div>
           </div>
         </section>
       </main>

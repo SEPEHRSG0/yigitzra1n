@@ -296,6 +296,9 @@ static id (*g_orig_lockBtnInit8)(id, SEL, id, id, id, id, id, id, NSInteger, BOO
 static id (*g_orig_lockBtnInit6)(id, SEL, id, id, id, id, id, NSInteger) = NULL;
 static id (*g_orig_lockBtnActionsInit)(id, SEL, NSInteger, id) = NULL;
 static id (*g_orig_volBtnInit3)(id, SEL, id, id, NSInteger) = NULL;
+static void (*g_orig_pressSetAllowed)(id, SEL, id) = NULL;
+static void (*g_orig_clickAddShortcut)(id, SEL, id) = NULL;
+static Class g_sb_click_gr_cls = Nil;
 static NSInteger g_real_home_button_type = 1;
 
 static Class g_forced_vp_class = Nil;
@@ -1352,6 +1355,39 @@ static id yg_volBtnInit3(id self, SEL _cmd, id ss, id sd, NSInteger t) {
     return g_orig_volBtnInit3 ? g_orig_volBtnInit3(self, _cmd, ss, sd, g_real_home_button_type) : self;
 }
 
+static BOOL yg_press_types_match(id arr, const NSInteger *vals, NSUInteger count) {
+    if (![arr isKindOfClass:[NSArray class]]) return NO;
+    NSArray *a = (NSArray *)arr;
+    if (a.count != count) return NO;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (![a[i] respondsToSelector:@selector(integerValue)]) return NO;
+        if ([a[i] integerValue] != vals[i]) return NO;
+    }
+    return YES;
+}
+
+static void yg_pressSetAllowed(id self, SEL _cmd, id arr) {
+    static const NSInteger kLockVol3[3] = {104, 102, 103};
+    static const NSInteger kLockVol2[2] = {104, 102};
+    if (g_sb_click_gr_cls && object_getClass(self) == g_sb_click_gr_cls &&
+        (yg_press_types_match(arr, kLockVol3, 3) || yg_press_types_match(arr, kLockVol2, 2))) {
+        arr = @[@104, @101];
+        write_log("X Gestures: remapped screenshot SBClickGestureRecognizer allowedPressTypes -> [104, 101] (Power+Home)");
+    }
+    if (g_orig_pressSetAllowed) g_orig_pressSetAllowed(self, _cmd, arr);
+}
+
+static void yg_clickAddShortcut(id self, SEL _cmd, id arr) {
+    static const NSInteger kLockVol2[2] = {104, 102};
+    static const NSInteger kLockVol3[3] = {104, 102, 103};
+    if (g_sb_click_gr_cls && object_getClass(self) == g_sb_click_gr_cls &&
+        (yg_press_types_match(arr, kLockVol2, 2) || yg_press_types_match(arr, kLockVol3, 3))) {
+        write_log("X Gestures: skipped screenshot SBClickGestureRecognizer [104, 102] shortcut");
+        return;
+    }
+    if (g_orig_clickAddShortcut) g_orig_clickAddShortcut(self, _cmd, arr);
+}
+
 __attribute__((constructor))
 static void yigitzra1n_sb_init(void) {
     @autoreleasepool {
@@ -1510,6 +1546,14 @@ static void yigitzra1n_sb_init(void) {
                     if (vbCls) {
                         install_local_method(vbCls, "initWithScreenshotGestureRecognizer:shutdownGestureRecognizer:homeButtonType:", "@", 5,
                                              (IMP)yg_volBtnInit3, (IMP *)&g_orig_volBtnInit3);
+                    }
+                    g_sb_click_gr_cls = objc_getClass("SBClickGestureRecognizer");
+                    Class pgCls = objc_getClass("SBPressGestureRecognizer");
+                    if (pgCls && g_sb_click_gr_cls) {
+                        install_local_method(pgCls, "setAllowedPressTypes:", "v", 3,
+                                             (IMP)yg_pressSetAllowed, (IMP *)&g_orig_pressSetAllowed);
+                        install_local_method(g_sb_click_gr_cls, "addShortcutWithPressTypes:", "v", 3,
+                                             (IMP)yg_clickAddShortcut, (IMP *)&g_orig_clickAddShortcut);
                     }
                     char buf[128];
                     snprintf(buf, sizeof(buf), "hooked X Gestures (BSPlatform homeButtonType -> 2, hw=%ld)",

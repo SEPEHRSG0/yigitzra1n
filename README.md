@@ -1,8 +1,10 @@
-# yigitzra1n v5.4.12
+# yigitzra1n v5.4.13
 
 **iOS 16.7.16 for iPhone 6s and iOS 18.7.12 for iPhone 7 Plus & iPhone 7 — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
-> [English](#whats-new-in-v5412) · [Türkçe](#türkçe)
+> **Website, Install Guide & Forum:** [yigitzra1n.com](https://yigitzra1n.com) — for step-by-step guidance, community forum, and more about the project.
+>
+> [English](#whats-new-in-v5413) · [Türkçe](#türkçe)
 
 <img src="docs/devices.jpg" alt="iPhone 6s running iOS 16.7.16 and iPhone 7 Plus running iOS 18.7.12 with yigitzra1n" width="480" />
 
@@ -13,9 +15,11 @@ Hi, I'm Yiğit Ocak. I built yigitzra1n to install and tethered-boot newer iOS r
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
-## What's new in v5.4.12
+## What's new in v5.4.13
 
-- **Fixed iPhone 6s wall adapter / USB-C PD / powerbank not charging (#23, `usb_charger_dt_fix` v1.0.0 & `pmu_kernel_dt` v2.6.0):** Legacy v2.0 DeviceTree overrides in `04_build_dtree.py` were still setting `no-pmu = 1` on `usb-complex` and `disable-charger-detect = 1` (while stripping `function-usb_500_100` and `function-dock_parent`) on `usb-device`. Once native `AppleSN2400Charger` replaced userspace I2C charging in v5.4.0, `AppleSynopsysOTGDevice` skipped USB charger detection completely whenever no USB Host was enumerating (leaving wall adapters at `0 mA` / `ExternalConnected = false` despite `5.15 V` on VBUS). Restored stock USB/charger DeviceTree wiring for both `N71mAP` (TSMC) and `N71AP` (Samsung), verified live on iPhone 6s with a wall adapter, and shipped the fix both for new builds / `yigitzra1n patch` and as a one-tap on-device OTA patch (`usb_charger_dt_fix`) in `yigitzra1n.app` (requires 1 DFU -> Boot cycle after applying).
+- **Fixed Home + Power screenshots with `X Gestures` enabled (`sb_tweak` & `a10_sb_tweak` v5.4.13):** With `X Gestures` active (`BSPlatform.homeButtonType -> 2`), SpringBoard configured its screenshot `SBClickGestureRecognizer` for Power + Volume (`[104, 102, 103]`) instead of Power + Home (`[104, 101]`), breaking screenshots and triggering power actions instead. Added targeted hooks on `SBClickGestureRecognizer` (`setAllowedPressTypes:` / `addShortcutWithPressTypes:`) to remap screenshot capture back to Home + Power while leaving SOS and long-press lock button behavior untouched. Shipped for both iPhone 6s and iPhone 7 / 7 Plus via OTA (`sb_tweak` / `a10_sb_tweak`) and new builds.
+- **Added `yigitzra1n.com` Forum, My Data & Install Guide integration (Desktop GUI & iOS `yigitzra1n.app`):** Added a dedicated **Forum** tab (with short overview, live account status, direct in-app account creation without email, and signed one-click portal login via `/v1/claim_link`), a **Guide ↗** sidebar button, and a `yigitzra1n.com ↗` link on Desktop, plus **Forum & My Data** and **Guide** controls in iOS `yigitzra1n.app` with secure Keychain / `0600` device token storage.
+- **Masked Support ID by default (Desktop GUI & iOS `yigitzra1n.app`):** Support IDs are now hidden (`••••••••`) by default across the sidebar, Messages, and Forum views, with an eye toggle to reveal or hide them while `Copy` always copies the real ID.
 
 ## Supported devices
 
@@ -132,6 +136,10 @@ Use this at your own risk and always back up your data first. Reach me via the i
 
 ## Previous releases
 
+### Earlier in v5.4.12
+
+- **Fixed iPhone 6s wall adapter / USB-C PD / powerbank not charging (#23, `usb_charger_dt_fix` v1.0.0 & `pmu_kernel_dt` v2.6.0):** Legacy v2.0 DeviceTree overrides in `04_build_dtree.py` were still setting `no-pmu = 1` on `usb-complex` and `disable-charger-detect = 1` (while stripping `function-usb_500_100` and `function-dock_parent`) on `usb-device`. Once native `AppleSN2400Charger` replaced userspace I2C charging in v5.4.0, `AppleSynopsysOTGDevice` skipped USB charger detection completely whenever no USB Host was enumerating (leaving wall adapters at `0 mA` / `ExternalConnected = false` despite `5.15 V` on VBUS). Restored stock USB/charger DeviceTree wiring for both `N71mAP` (TSMC) and `N71AP` (Samsung), verified live on iPhone 6s with a wall adapter, and shipped the fix both for new builds / `yigitzra1n patch` and as a one-tap on-device OTA patch (`usb_charger_dt_fix`) in `yigitzra1n.app` (requires 1 DFU -> Boot cycle after applying).
+
 ### Earlier in v5.4.11
 
 - **Fixed Easy DFU / Guided DFU auto-reboot on iPhone 7 / 7 Plus and exact 2s timing (`yigitzra1n.sh`, `gui_bridge.py`, `app.js`):** Removed the `is_a10` skip that prevented `irecovery -c reboot` from being sent in Recovery mode on A10 devices, moved the reboot trigger after `sleep_until(t_step1 + sec)` so it fires at the exact 2nd second (`t = 2.0 s`) instead of the 1st second (`t = 1.0 s`), and added the same 2s auto-reboot (`/api/dfu_reboot`) to the Desktop GUI's Manual DFU timer when a device is connected in Recovery mode.
@@ -227,6 +235,8 @@ Use this at your own risk and always back up your data first. Reach me via the i
 
 **iPhone 6s için iOS 16.7.16, iPhone 7 Plus ve iPhone 7 için iOS 18.7.12 — Masaüstü Uygulaması + CLI, Gerçek SEP, Baseband, Sileo ve `yigitzra1n.app`.**
 
+> **Web sitesi, Kurulum Rehberi ve Forum:** [yigitzra1n.com](https://yigitzra1n.com) — adım adım kurulum rehberi, topluluk forumu ve proje hakkında daha fazla bilgi için.
+
 Selamlar, ben Yiğit Ocak. Apple'ın iOS 15'ten sonra desteğini kestiği cihazlara güncel iOS sürümlerini kurup tethered şekilde açabilmek için yigitzra1n'i yazdım:
 - **iPhone 6s (`N71` Samsung ve `N71m` TSMC · A9):** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 16.7.16** (`20H392`).
 - **iPhone 7 Plus Intel (`D111AP` · `iPhone9,4` · A10):** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 18.7.12** (`22H390`).
@@ -234,9 +244,11 @@ Selamlar, ben Yiğit Ocak. Apple'ın iOS 15'ten sonra desteğini kestiği cihazl
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
-## v5.4.12 ile neler yeni?
+## v5.4.13 ile neler yeni?
 
-- **iPhone 6s duvar adaptörü / USB-C PD / powerbank şarj olmama sorunu düzeltildi (#23, `usb_charger_dt_fix` v1.0.0 ve `pmu_kernel_dt` v2.6.0):** `04_build_dtree.py` içinde v2.0'dan kalma satırlar normal iOS 16 DeviceTree'sine hâlâ `usb-complex/no-pmu = 1` ve `usb-device/disable-charger-detect = 1` yazıp `function-usb_500_100` ile `function-dock_parent` özelliklerini siliyordu. `v5.4.0` ile native `AppleSN2400Charger` devreye girince, USB Host olmayan duvar adaptörlerinde `AppleSynopsysOTGDevice` adaptör tespitini atlayıp VBUS'ta `5.15 V` olsa bile akımı `0 mA`'da kilitliyordu. Hem `N71mAP` (TSMC) hem `N71AP` (Samsung) için stok USB şarj DeviceTree bağlantıları geri getirildi, canlı iPhone 6s'te duvar adaptörüyle doğrulandı ve hem yeni kurulumlar / `yigitzra1n patch` hem de `yigitzra1n.app` içinden tek tık OTA yaması (`usb_charger_dt_fix`, kurulum sonrası 1 DFU -> Boot gerekir) olarak yayınlandı.
+- **`X Gestures` açıkken Home + Güç tuşuyla ekran görüntüsü alma düzeltildi (`sb_tweak` ve `a10_sb_tweak` v5.4.13):** `X Gestures` açıkken (`BSPlatform.homeButtonType -> 2`) SpringBoard ekran görüntüsü için `SBClickGestureRecognizer` tarafında Home + Güç (`[104, 101]`) yerine Güç + Ses (`[104, 102, 103]`) beklediği için ekran görüntüsü alınamıyor ve güç tuşu tetikleniyordu. Yalnız `SBClickGestureRecognizer` üzerindeki `setAllowedPressTypes:` ve `addShortcutWithPressTypes:` çağrılarını `[104, 101]` olarak yeniden eşledim (SOS ve uzun basma güç tuşu davranışına dokunmadan). Hem iPhone 6s hem iPhone 7 / 7 Plus için OTA (`sb_tweak` / `a10_sb_tweak`) ve yeni derlemelerle sunuluyor.
+- **`yigitzra1n.com` Forum, Verilerim ve Kurulum Rehberi entegrasyonu (Masaüstü GUI ve iOS `yigitzra1n.app`):** Masaüstü uygulamasının sol menüsüne **Forum** sekmesi (kısa tanıtım, canlı hesap durumu, uygulama içi e-postasız hesap oluşturma ve `/v1/claim_link` ile tek tık imzalı portal girişi) ile **Guide ↗** butonu, ana sayfa sağ üstüne `yigitzra1n.com ↗` bağlantısı eklendi; iOS `yigitzra1n.app` içine de **Forum & My Data** ve **Guide** kısayolları ile Keychain / `0600` cihaz token saklama akışı eklendi.
+- **Destek ID varsayılan olarak gizlendi (Masaüstü GUI ve iOS `yigitzra1n.app`):** Destek ID artık sol panel, Messages ve Forum ekranlarında varsayılan olarak `••••••••` şeklinde gizli geliyor; yanındaki göz simgesiyle açılıp kapanabiliyor, `Copy` düğmesi ise gizliyken de gerçek ID'yi kopyalamaya devam ediyor.
 
 ## Desteklenen cihazlar
 
@@ -352,6 +364,10 @@ Tüm sorumluluk sana ait; başlamadan önce mutlaka yedeğini al. Uygulamadaki *
 - **X (Twitter):** `@springboard_app`
 
 ## Önceki sürümler
+
+### v5.4.12 ile gelenler
+
+- **iPhone 6s duvar adaptörü / USB-C PD / powerbank şarj olmama sorunu düzeltildi (#23, `usb_charger_dt_fix` v1.0.0 ve `pmu_kernel_dt` v2.6.0):** `04_build_dtree.py` içinde v2.0'dan kalma satırlar normal iOS 16 DeviceTree'sine hâlâ `usb-complex/no-pmu = 1` ve `usb-device/disable-charger-detect = 1` yazıp `function-usb_500_100` ile `function-dock_parent` özelliklerini siliyordu. `v5.4.0` ile native `AppleSN2400Charger` devreye girince, USB Host olmayan duvar adaptörlerinde `AppleSynopsysOTGDevice` adaptör tespitini atlayıp VBUS'ta `5.15 V` olsa bile akımı `0 mA`'da kilitliyordu. Hem `N71mAP` (TSMC) hem `N71AP` (Samsung) için stok USB şarj DeviceTree bağlantıları geri getirildi, canlı iPhone 6s'te duvar adaptörüyle doğrulandı ve hem yeni kurulumlar / `yigitzra1n patch` hem de `yigitzra1n.app` içinden tek tık OTA yaması (`usb_charger_dt_fix`, kurulum sonrası 1 DFU -> Boot gerekir) olarak yayınlandı.
 
 ### v5.4.11 ile gelenler
 

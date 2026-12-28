@@ -35,6 +35,13 @@ final class AppState: ObservableObject {
     @Published var isSendingMessage: Bool = false
     @Published var isSendingAttachment: Bool = false
     @Published var messagesError: String?
+    @Published var isOpeningForum: Bool = false
+    @Published var isLoadingForumStatus: Bool = false
+    @Published var isCreatingForumAccount: Bool = false
+    @Published var forumMode: String = ""
+    @Published var forumHomeURL: URL = NetworkService.shared.defaultForumURL
+    @Published var forumError: String?
+    @Published var forumSuccess: String?
     @Published var unreadMessagesCount: Int = 0
     @Published var latestUnreadReply: ChatItem? = nil
     @Published var isOnMessagesTab: Bool = false
@@ -486,6 +493,93 @@ final class AppState: ObservableObject {
                     if !silent {
                         self.messagesError = err.localizedDescription
                     }
+                }
+            }
+        }
+    }
+
+    func openInstallGuide() {
+        UIApplication.shared.open(NetworkService.shared.guideURL, options: [:], completionHandler: nil)
+    }
+
+    func openForumHome() {
+        UIApplication.shared.open(forumHomeURL, options: [:], completionHandler: nil)
+    }
+
+    func loadForumStatus() {
+        guard !isLoadingForumStatus else { return }
+        guard let cid = status?.deviceClientId, !cid.isEmpty else {
+            forumError = "Support ID is not available yet."
+            return
+        }
+        isLoadingForumStatus = true
+        forumError = nil
+        NetworkService.shared.fetchForumPortalState(clientId: cid) { result in
+            DispatchQueue.main.async {
+                self.isLoadingForumStatus = false
+                switch result {
+                case .success(let st):
+                    self.forumMode = st.mode
+                    self.forumHomeURL = st.forumURL
+                    self.forumError = nil
+                case .failure(let err):
+                    self.forumError = err.localizedDescription
+                }
+            }
+        }
+    }
+
+    func createForumAccount(username: String, password1: String, password2: String, onDone: @escaping (Bool) -> Void) {
+        guard !isCreatingForumAccount else {
+            onDone(false)
+            return
+        }
+        guard let cid = status?.deviceClientId, !cid.isEmpty else {
+            forumError = "Support ID is not available yet."
+            onDone(false)
+            return
+        }
+        isCreatingForumAccount = true
+        forumError = nil
+        forumSuccess = nil
+        NetworkService.shared.createForumAccount(clientId: cid, username: username, password1: password1, password2: password2) { result in
+            DispatchQueue.main.async {
+                self.isCreatingForumAccount = false
+                switch result {
+                case .success(let res):
+                    self.forumMode = "login"
+                    self.forumHomeURL = res.forumURL
+                    self.forumSuccess = "Account \"\(res.username)\" created and linked to your yigitzra1n ID."
+                    self.forumError = nil
+                    onDone(true)
+                case .failure(let err):
+                    self.forumError = err.localizedDescription
+                    if (err as NSError).code == 409 {
+                        self.forumMode = "login"
+                    }
+                    onDone(false)
+                }
+            }
+        }
+    }
+
+    func openInForum() {
+        guard !isOpeningForum else { return }
+        guard let cid = status?.deviceClientId, !cid.isEmpty else {
+            forumError = "Support ID is not available yet."
+            return
+        }
+        isOpeningForum = true
+        forumError = nil
+        NetworkService.shared.requestForumClaimLink(clientId: cid) { result in
+            DispatchQueue.main.async {
+                self.isOpeningForum = false
+                switch result {
+                case .success(let res):
+                    self.forumError = nil
+                    UIApplication.shared.open(res.url, options: [:], completionHandler: nil)
+                case .failure(let err):
+                    self.forumError = err.localizedDescription
                 }
             }
         }

@@ -8,7 +8,12 @@ struct MessagesView: View {
     @State private var isEditingName = false
     @State private var nameDraft = ""
     @State private var copiedId = false
+    @State private var revealClientId = false
     @State private var showCrashSheet = false
+    @State private var showForumSheet = false
+    @State private var forumUsername = ""
+    @State private var forumPassword1 = ""
+    @State private var forumPassword2 = ""
     @State private var selectedPhotoItem: PhotosPickerItem? = nil
     @State private var pendingPhotoData: Data? = nil
     @State private var pendingLogAttach: Bool = false
@@ -39,13 +44,23 @@ struct MessagesView: View {
                                     copiedId = false
                                 }
                             } label: {
-                                Text(copiedId ? "Copied" : (state.senderName.isEmpty ? "ID: \(cid)" : "\(state.senderName) · \(cid)"))
+                                let shownId = revealClientId ? cid : "••••••••"
+                                Text(copiedId ? "Copied" : (state.senderName.isEmpty ? "ID: \(shownId)" : "\(state.senderName) · \(shownId)"))
                                     .font(.system(size: 11, design: .monospaced))
                                     .foregroundColor(copiedId ? YGTheme.accent : YGTheme.secondary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                             }
                             .buttonStyle(.plain)
+                            Button {
+                                revealClientId.toggle()
+                            } label: {
+                                Image(systemName: revealClientId ? "eye.slash" : "eye")
+                                    .font(.caption)
+                                    .foregroundColor(YGTheme.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(revealClientId ? "Hide support ID" : "Show support ID")
                             Spacer()
                             Button(isEditingName ? "Close" : (state.senderName.isEmpty ? "Set Name" : "Edit Name")) {
                                 if !isEditingName {
@@ -55,6 +70,49 @@ struct MessagesView: View {
                             }
                             .font(.caption.weight(.medium))
                             .foregroundColor(YGTheme.primary)
+                        }
+
+                        HStack(spacing: 8) {
+                            Button {
+                                YGHaptics.impact(.light)
+                                showForumSheet = true
+                                state.loadForumStatus()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "person.2")
+                                        .font(.caption.weight(.semibold))
+                                    Text("Forum & My Data")
+                                        .font(.caption.weight(.semibold))
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundColor(YGTheme.secondary)
+                                }
+                                .foregroundColor(YGTheme.primary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(YGTheme.bg)
+                                .cornerRadius(8)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                YGHaptics.impact(.light)
+                                state.openInstallGuide()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "book")
+                                        .font(.caption.weight(.semibold))
+                                    Text("Guide")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .foregroundColor(YGTheme.primary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(YGTheme.bg)
+                                .cornerRadius(8)
+                            }
+                            .buttonStyle(.plain)
                         }
 
                         if isEditingName {
@@ -381,6 +439,161 @@ struct MessagesView: View {
             .sheet(isPresented: $showCrashSheet) {
                 CrashLogsSheet()
                     .environmentObject(state)
+            }
+            .sheet(isPresented: $showForumSheet) {
+                NavigationStack {
+                    List {
+                        Section {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("yigitzra1n Forum & My Data")
+                                    .font(.headline)
+                                    .foregroundColor(YGTheme.primary)
+                                Text("Join the yigitzra1n community forum for device-specific help and guides, and view your support messages, crash logs, and notices on the web using your yigitzra1n ID. No email required.")
+                                    .font(.caption)
+                                    .foregroundColor(YGTheme.secondary)
+                                if let cid = state.status?.deviceClientId, !cid.isEmpty {
+                                    HStack(spacing: 8) {
+                                        Text("Support ID")
+                                            .font(.caption)
+                                            .foregroundColor(YGTheme.secondary)
+                                        Spacer()
+                                        Text(revealClientId ? cid : "••••••••")
+                                            .font(.system(.caption, design: .monospaced))
+                                            .foregroundColor(YGTheme.primary)
+                                        Button {
+                                            revealClientId.toggle()
+                                        } label: {
+                                            Image(systemName: revealClientId ? "eye.slash" : "eye")
+                                                .font(.caption)
+                                                .foregroundColor(YGTheme.secondary)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(.top, 2)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                            .listRowBackground(YGTheme.card)
+                        }
+
+                        if let err = state.forumError {
+                            Section {
+                                Text(err)
+                                    .font(.caption)
+                                    .foregroundColor(YGTheme.danger)
+                                    .listRowBackground(YGTheme.danger.opacity(0.14))
+                            }
+                        }
+
+                        if let ok = state.forumSuccess {
+                            Section {
+                                Text(ok)
+                                    .font(.caption)
+                                    .foregroundColor(YGTheme.accent)
+                                    .listRowBackground(YGTheme.accent.opacity(0.14))
+                            }
+                        }
+
+                        if state.isLoadingForumStatus {
+                            Section {
+                                HStack(spacing: 10) {
+                                    ProgressView()
+                                    Text("Checking account status...")
+                                        .font(.caption)
+                                        .foregroundColor(YGTheme.secondary)
+                                }
+                                .listRowBackground(YGTheme.card)
+                            }
+                        } else if state.forumMode == "claim" {
+                            Section("Create Forum Account") {
+                                TextField("Username (3-24, A-Z, 0-9, _)", text: $forumUsername)
+                                    .textInputAutocapitalization(.never)
+                                    .disableAutocorrection(true)
+                                    .listRowBackground(YGTheme.card)
+                                SecureField("Password (min 12 chars)", text: $forumPassword1)
+                                    .listRowBackground(YGTheme.card)
+                                SecureField("Repeat password", text: $forumPassword2)
+                                    .listRowBackground(YGTheme.card)
+                                Button {
+                                    YGHaptics.impact(.medium)
+                                    state.createForumAccount(
+                                        username: forumUsername,
+                                        password1: forumPassword1,
+                                        password2: forumPassword2
+                                    ) { ok in
+                                        if ok {
+                                            forumPassword1 = ""
+                                            forumPassword2 = ""
+                                        }
+                                    }
+                                } label: {
+                                    HStack {
+                                        if state.isCreatingForumAccount {
+                                            ProgressView()
+                                                .padding(.trailing, 4)
+                                        }
+                                        Text(state.isCreatingForumAccount ? "Creating..." : "Create Forum Account")
+                                            .fontWeight(.semibold)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                }
+                                .disabled(state.isCreatingForumAccount || forumUsername.trimmingCharacters(in: .whitespaces).count < 3 || forumPassword1.count < 12)
+                                .listRowBackground(YGTheme.card)
+                            }
+                        } else if state.forumMode == "login" {
+                            Section("Account Linked") {
+                                Text("This yigitzra1n ID is already linked to a forum account. Open the forum portal in Safari to sign in and view your messages and logs.")
+                                    .font(.caption)
+                                    .foregroundColor(YGTheme.secondary)
+                                    .listRowBackground(YGTheme.card)
+                            }
+                        }
+
+                        Section("Quick Links") {
+                            Button {
+                                YGHaptics.impact(.light)
+                                state.openInForum()
+                            } label: {
+                                Label(state.isOpeningForum ? "Opening..." : "Open Forum & My Data in Safari", systemImage: "safari")
+                            }
+                            .disabled(state.isOpeningForum)
+                            .listRowBackground(YGTheme.card)
+
+                            Button {
+                                YGHaptics.impact(.light)
+                                state.openForumHome()
+                            } label: {
+                                Label("Browse Community Forum", systemImage: "bubble.left.and.bubble.right")
+                            }
+                            .listRowBackground(YGTheme.card)
+
+                            Button {
+                                YGHaptics.impact(.light)
+                                state.openInstallGuide()
+                            } label: {
+                                Label("Open Install Guide", systemImage: "book")
+                            }
+                            .listRowBackground(YGTheme.card)
+                        }
+                    }
+                    .scrollContentBackground(.hidden)
+                    .background(YGTheme.bg)
+                    .navigationTitle("Forum")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarLeading) {
+                            Button("Refresh") {
+                                state.loadForumStatus()
+                            }
+                            .disabled(state.isLoadingForumStatus)
+                        }
+                        ToolbarItem(placement: .navigationBarTrailing) {
+                            Button("Done") {
+                                showForumSheet = false
+                            }
+                        }
+                    }
+                }
             }
         }
     }

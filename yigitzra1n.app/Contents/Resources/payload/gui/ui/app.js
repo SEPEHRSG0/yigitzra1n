@@ -126,7 +126,10 @@
     }, 1800));
   };
   const performCopy = async (button, target) => {
-    const text = target.matches("input, textarea") ? target.value.trim() : target.innerText.trim();
+    const rawOverride = target.dataset ? (target.dataset.copyValue || "") : "";
+    const text = rawOverride
+      ? rawOverride.trim()
+      : (target.matches("input, textarea") ? target.value.trim() : target.innerText.trim());
     if (!text || text === "-") {
       reportCopy(button, false);
       return;
@@ -213,9 +216,14 @@
           if (activeTab === "messages") loadMessages(false, true);
         }, 10000);
       }
-    } else if (msgPollTimer) {
-      clearInterval(msgPollTimer);
-      msgPollTimer = null;
+    } else {
+      if (msgPollTimer) {
+        clearInterval(msgPollTimer);
+        msgPollTimer = null;
+      }
+      if (tab === "forum") {
+        loadForumStatus();
+      }
     }
   };
 
@@ -852,8 +860,7 @@
     syncTargetUI();
 
     document.getElementById("fact-stage").textContent = (a10 ? wsStatus.install_state_a10 : wsStatus.install_state) || "Idle";
-    const cidEl = document.getElementById("fact-client-id");
-    if (cidEl) cidEl.textContent = wsStatus.client_id || "-";
+    renderClientIds(wsStatus.client_id || "");
 
     if (wsStatus.running_cmd && !runningCmd) {
       runningCmd = wsStatus.running_cmd;
@@ -901,12 +908,38 @@
     refreshDevice();
   });
 
+  let idRevealed = false;
+  let knownClientId = "";
+  const renderClientIds = (cidInput) => {
+    if (typeof cidInput === "string" && cidInput && cidInput !== "-") {
+      knownClientId = cidInput;
+    }
+    const realId = knownClientId || (wsStatus && wsStatus.client_id) || "";
+    const display = realId ? (idRevealed ? realId : "••••••••") : "-";
+    ["fact-client-id", "msg-id-value", "forum-id-value"].forEach((elId) => {
+      const node = document.getElementById(elId);
+      if (!node) return;
+      node.textContent = display;
+      node.dataset.copyValue = realId;
+    });
+    document.querySelectorAll(".id-eye-btn").forEach((btn) => {
+      btn.setAttribute("aria-pressed", idRevealed ? "true" : "false");
+      btn.setAttribute("aria-label", idRevealed ? "Hide support ID" : "Show support ID");
+      const openIcon = btn.querySelector(".eye-open");
+      const closedIcon = btn.querySelector(".eye-closed");
+      if (openIcon) openIcon.hidden = idRevealed;
+      if (closedIcon) closedIcon.hidden = !idRevealed;
+    });
+  };
+  document.querySelectorAll(".id-eye-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      idRevealed = !idRevealed;
+      renderClientIds();
+    });
+  });
+
   const updateMsgHeader = () => {
-    const cid = (wsStatus && wsStatus.client_id) || "-";
-    const idVal = document.getElementById("msg-id-value");
-    if (idVal) idVal.textContent = cid;
-    const fCid = document.getElementById("fact-client-id");
-    if (fCid) fCid.textContent = cid;
+    renderClientIds((wsStatus && wsStatus.client_id) || "");
     const inp = document.getElementById("msg-name-input");
     if (document.activeElement !== inp && wsStatus && wsStatus.sender_name !== undefined) {
       inp.value = wsStatus.sender_name;
@@ -1590,6 +1623,173 @@
       setTimeout(connectStream, 1500);
     };
   };
+
+  let forumOpening = false;
+  let forumLoadingStatus = false;
+  let forumKnownHomeUrl = "";
+
+  const setForumError = (msg) => {
+    const fErr = document.getElementById("forum-error");
+    const msgErr = document.getElementById("msg-error");
+    if (fErr) {
+      fErr.textContent = msg || "";
+      fErr.hidden = !msg;
+    }
+    if (activeTab === "messages" && msgErr) {
+      msgErr.textContent = msg || "";
+      msgErr.hidden = !msg;
+    }
+  };
+
+  const setForumSuccess = (msg) => {
+    const fOk = document.getElementById("forum-success");
+    if (fOk) {
+      fOk.textContent = msg || "";
+      fOk.hidden = !msg;
+    }
+  };
+
+  const renderForumMode = (mode, stateLabel) => {
+    const claimCard = document.getElementById("forum-claim-card");
+    const linkedCard = document.getElementById("forum-linked-card");
+    const fallbackCard = document.getElementById("forum-fallback-card");
+    const stateEl = document.getElementById("forum-account-state");
+    if (claimCard) claimCard.hidden = mode !== "claim";
+    if (linkedCard) linkedCard.hidden = mode !== "login";
+    if (fallbackCard) fallbackCard.hidden = mode === "claim" || mode === "login";
+    if (stateEl && stateLabel) stateEl.textContent = stateLabel;
+  };
+
+  const loadForumStatus = async () => {
+    if (forumLoadingStatus) return;
+    forumLoadingStatus = true;
+    if (wsStatus && wsStatus.client_id) renderClientIds(wsStatus.client_id);
+    const stateEl = document.getElementById("forum-account-state");
+    if (stateEl) stateEl.textContent = "Checking account status...";
+    setForumError("");
+    try {
+      const r = await api("/api/forum_status", { method: "POST", body: JSON.stringify({}) });
+      if (!r.ok || !r.data || !r.data.ok) {
+        const emsg = (r.data && (r.data.message || r.data.error)) || "Could not check forum status.";
+        setForumError(emsg);
+        renderForumMode("unknown", "Status unavailable");
+      } else {
+        if (r.data.client_id) renderClientIds(r.data.client_id);
+        if (r.data.forum_url) forumKnownHomeUrl = r.data.forum_url;
+        if (r.data.mode === "claim") {
+          renderForumMode("claim", "No account yet");
+        } else if (r.data.mode === "login") {
+          renderForumMode("login", "Account linked");
+        } else {
+          renderForumMode("unknown", "Ready");
+        }
+      }
+    } catch {
+      setForumError("Could not reach the forum server. Please try again.");
+      renderForumMode("unknown", "Offline");
+    } finally {
+      forumLoadingStatus = false;
+    }
+  };
+
+  const openInForum = async (triggerBtn) => {
+    if (forumOpening) return;
+    forumOpening = true;
+    const origText = triggerBtn ? triggerBtn.textContent : "";
+    const btns = [
+      document.getElementById("btn-open-forum-msg"),
+      document.getElementById("btn-forum-open-claim"),
+      document.getElementById("btn-forum-open-portal"),
+      document.getElementById("btn-forum-open-fallback"),
+    ].filter(Boolean);
+    btns.forEach((b) => { b.disabled = true; });
+    if (triggerBtn) triggerBtn.textContent = "Opening...";
+    setForumError("");
+    try {
+      const r = await api("/api/forum_claim_link", { method: "POST", body: JSON.stringify({ open_browser: true }) });
+      if (!r.ok || !r.data || !r.data.ok) {
+        const emsg = (r.data && (r.data.message || r.data.error)) || "Could not open forum link. Please try again.";
+        setForumError(emsg);
+      }
+    } catch {
+      setForumError("Could not reach the forum server. Please try again.");
+    } finally {
+      forumOpening = false;
+      btns.forEach((b) => { b.disabled = false; });
+      if (triggerBtn && origText) triggerBtn.textContent = origText;
+    }
+  };
+
+  const openSite = async () => {
+    try {
+      await api("/api/open_site", { method: "POST", body: JSON.stringify({}) });
+    } catch {}
+  };
+
+  const openGuide = async () => {
+    try {
+      await api("/api/open_guide", { method: "POST", body: JSON.stringify({}) });
+    } catch {}
+  };
+
+  const openForumHome = async () => {
+    try {
+      await api("/api/open_forum_home", { method: "POST", body: JSON.stringify({ url: forumKnownHomeUrl }) });
+    } catch {}
+  };
+
+  document.getElementById("btn-open-site")?.addEventListener("click", openSite);
+  document.getElementById("nav-guide-btn")?.addEventListener("click", openGuide);
+  document.getElementById("btn-forum-guide")?.addEventListener("click", openGuide);
+  document.getElementById("btn-forum-browse")?.addEventListener("click", openForumHome);
+  document.getElementById("btn-forum-refresh")?.addEventListener("click", loadForumStatus);
+  document.getElementById("btn-open-forum-msg")?.addEventListener("click", (e) => openInForum(e.currentTarget));
+  document.getElementById("btn-forum-open-claim")?.addEventListener("click", (e) => openInForum(e.currentTarget));
+  document.getElementById("btn-forum-open-portal")?.addEventListener("click", (e) => openInForum(e.currentTarget));
+  document.getElementById("btn-forum-open-fallback")?.addEventListener("click", (e) => openInForum(e.currentTarget));
+
+  document.getElementById("forum-signup-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const createBtn = document.getElementById("btn-forum-create");
+    const uEl = document.getElementById("forum-username");
+    const p1El = document.getElementById("forum-pass1");
+    const p2El = document.getElementById("forum-pass2");
+    if (!uEl || !p1El || !p2El) return;
+    setForumError("");
+    setForumSuccess("");
+    if (p1El.value !== p2El.value) {
+      setForumError("Passwords do not match.");
+      return;
+    }
+    if (createBtn) { createBtn.disabled = true; createBtn.textContent = "Creating..."; }
+    try {
+      const r = await api("/api/forum_create_account", {
+        method: "POST",
+        body: JSON.stringify({
+          username: uEl.value.trim(),
+          password1: p1El.value,
+          password2: p2El.value,
+        }),
+      });
+      if (!r.ok || !r.data || !r.data.ok) {
+        const emsg = (r.data && (r.data.message || r.data.error)) || "Could not create forum account.";
+        setForumError(emsg);
+        if (r.data && r.data.mode === "login") {
+          renderForumMode("login", "Account linked");
+        }
+      } else {
+        p1El.value = "";
+        p2El.value = "";
+        if (r.data.forum_url) forumKnownHomeUrl = r.data.forum_url;
+        setForumSuccess(`Account "${r.data.username}" created and linked to your yigitzra1n ID.`);
+        renderForumMode("login", "Account linked");
+      }
+    } catch {
+      setForumError("Could not reach the forum server. Please try again.");
+    } finally {
+      if (createBtn) { createBtn.disabled = false; createBtn.textContent = "Create Forum Account"; }
+    }
+  });
 
   refreshStatus();
   refreshDevice();

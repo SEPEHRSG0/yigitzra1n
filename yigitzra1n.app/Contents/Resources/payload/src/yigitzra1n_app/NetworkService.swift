@@ -1,4 +1,105 @@
 import Foundation
+import Security
+
+enum ForumTokenStore {
+    private static let service = "com.yigitzra1n.forum_device_token"
+
+    private static var fallbackFileURL: URL? {
+        guard let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        return dir.appendingPathComponent("yigitzra1n", isDirectory: true)
+            .appendingPathComponent("forum_device_tokens.json")
+    }
+
+    static func load(clientId: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: clientId,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecSuccess, let data = item as? Data,
+           let tok = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           isValidHex64(tok) {
+            return tok
+        }
+        if let url = fallbackFileURL,
+           let data = try? Data(contentsOf: url),
+           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+           let tok = dict[clientId]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           isValidHex64(tok) {
+            return tok
+        }
+        return nil
+    }
+
+    static func save(clientId: String, token: String) {
+        let tok = token.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard isValidHex64(tok), let data = tok.data(using: .utf8) else { return }
+        let baseQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: clientId,
+        ]
+        let attrs: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let upd = SecItemUpdate(baseQuery as CFDictionary, attrs as CFDictionary)
+        var kcOK = (upd == errSecSuccess)
+        if upd == errSecItemNotFound {
+            var addQuery = baseQuery
+            addQuery[kSecValueData as String] = data
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            kcOK = (SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess)
+        }
+        if !kcOK, let url = fallbackFileURL {
+            let dir = url.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            var dict: [String: String] = [:]
+            if let oldData = try? Data(contentsOf: url),
+               let oldObj = try? JSONSerialization.jsonObject(with: oldData) as? [String: String] {
+                dict = oldObj
+            }
+            dict[clientId] = tok
+            if let out = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]) {
+                try? out.write(to: url, options: [.atomic])
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            }
+        }
+    }
+
+    static func isValidHex64(_ s: String) -> Bool {
+        guard s.count == 64 else { return false }
+        for b in s.utf8 {
+            let ok = (b >= 48 && b <= 57) || (b >= 97 && b <= 102)
+            if !ok { return false }
+        }
+        return true
+    }
+}
+
+struct ForumClaimLinkResult {
+    let url: URL
+    let registered: Bool
+    let expiresIn: Int
+}
+
+struct ForumPortalState {
+    let mode: String
+    let url: URL
+    let forumURL: URL
+}
+
+struct ForumAccountCreated {
+    let username: String
+    let url: URL
+    let forumURL: URL
+}
 
 final class NetworkService {
     static let shared = NetworkService()
@@ -9,6 +110,9 @@ final class NetworkService {
     private let messagesURL = URL(string: "https://telemetry.yigitz.com/v1/messages")!
     private let messageFileURL = URL(string: "https://telemetry.yigitz.com/v1/message_file")!
     private let notificationsURL = URL(string: "https://telemetry.yigitz.com/v1/notifications")!
+    private let claimLinkURL = URL(string: "https://telemetry.yigitz.com/v1/claim_link")!
+    let guideURL = URL(string: "https://yigitzra1n.com/guide.html")!
+    let defaultForumURL = URL(string: "https://yigitzra1n.com/forum/")!
 
     func fetchReleases(completion: @escaping (Result<[GitHubRelease], Error>) -> Void) {
         var req = URLRequest(url: releasesURL)
@@ -281,6 +385,254 @@ final class NetworkService {
                 completion(.failure(error))
             }
         }.resume()
+    }
+
+    func requestForumClaimLink(clientId: String, completion: @escaping (Result<ForumClaimLinkResult, Error>) -> Void) {
+        let cid = clientId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !cid.isEmpty else {
+            completion(.failure(NSError(domain: "forum", code: 400, userInfo: [NSLocalizedDescriptionKey: "Support ID is not available yet."])))
+            return
+        }
+        var req = URLRequest(url: claimLinkURL)
+        req.httpMethod = "POST"
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.timeoutInterval = 12
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: Any] = ["client_id": cid]
+        if let tok = ForumTokenStore.load(clientId: cid) {
+            body["device_token"] = tok
+        }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            if let err = err {
+                completion(.failure(NSError(domain: "forum", code: -1, userInfo: [NSLocalizedDescriptionKey: "Could not reach the forum server (\(err.localizedDescription)). Please try again."])))
+                return
+            }
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let json = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
+            if code != 200 {
+                let errCode = (json["error"] as? String) ?? ""
+                let srvMsg = ((json["message"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let msg: String
+                if code == 403 && errCode == "client_update_required" {
+                    msg = srvMsg.isEmpty ? "Please update yigitzra1n.app to the latest version to access the forum." : srvMsg
+                } else if code == 403 && (errCode == "device_token_required" || errCode == "invalid_device_token") {
+                    msg = "Local forum token is missing or reset. Ask for a new setup link in Support Messages, or sign in with your password at /forum/id/\(cid)/."
+                } else if code == 429 || errCode == "rate_limited" {
+                    let retryAfter = (json["retry_after"] as? Int) ?? 30
+                    msg = "Too many requests. Try again in \(retryAfter) seconds."
+                } else {
+                    msg = srvMsg.isEmpty ? "Forum server error (HTTP \(code)). Please try again." : srvMsg
+                }
+                completion(.failure(NSError(domain: "forum", code: code, userInfo: [NSLocalizedDescriptionKey: msg])))
+                return
+            }
+            guard (json["ok"] as? Bool) == true,
+                  let urlStr = (json["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  (urlStr.hasPrefix("https://") || urlStr.hasPrefix("http://")),
+                  let openURL = URL(string: urlStr) else {
+                completion(.failure(NSError(domain: "forum", code: 502, userInfo: [NSLocalizedDescriptionKey: "Forum server returned an invalid link."])))
+                return
+            }
+            let registered = (json["registered"] as? Bool) ?? false
+            if registered, let tok = json["device_token"] as? String, ForumTokenStore.isValidHex64(tok.lowercased()) {
+                ForumTokenStore.save(clientId: cid, token: tok)
+            }
+            let expires = (json["expires_in"] as? Int) ?? 900
+            completion(.success(ForumClaimLinkResult(url: openURL, registered: registered, expiresIn: expires)))
+        }.resume()
+    }
+
+    private func extractInputValue(html: String, name: String) -> String? {
+        let escaped = NSRegularExpression.escapedPattern(for: name)
+        let patterns = [
+            "<input[^>]*\\bname=[\"']\(escaped)[\"'][^>]*\\bvalue=[\"']([^\"']*)[\"']",
+            "<input[^>]*\\bvalue=[\"']([^\"']*)[\"'][^>]*\\bname=[\"']\(escaped)[\"']",
+        ]
+        for pat in patterns {
+            if let rx = try? NSRegularExpression(pattern: pat, options: [.caseInsensitive]),
+               let m = rx.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+               let r = Range(m.range(at: 1), in: html) {
+                return String(html[r])
+            }
+        }
+        return nil
+    }
+
+    private func extractHTMLErrors(html: String) -> String {
+        var out: [String] = []
+        let patterns = [
+            "<p[^>]*class=[\"'][^\"']*error[^\"']*[\"'][^>]*>(.*?)</p>",
+            "<li[^>]*>(.*?)</li>",
+        ]
+        let stripRx = try? NSRegularExpression(pattern: "<[^>]+>", options: [])
+        for (idx, pat) in patterns.enumerated() {
+            if idx == 1 && !html.contains("errorlist") { continue }
+            guard let rx = try? NSRegularExpression(pattern: pat, options: [.caseInsensitive, .dotMatchesLineSeparators]) else { continue }
+            for m in rx.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
+                guard let r = Range(m.range(at: 1), in: html) else { continue }
+                let raw = String(html[r])
+                let plain = stripRx?.stringByReplacingMatches(in: raw, range: NSRange(raw.startIndex..., in: raw), withTemplate: " ") ?? raw
+                let cleaned = plain.replacingOccurrences(of: "&quot;", with: "\"")
+                    .replacingOccurrences(of: "&#x27;", with: "'")
+                    .replacingOccurrences(of: "&amp;", with: "&")
+                    .components(separatedBy: .whitespacesAndNewlines)
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " ")
+                if !cleaned.isEmpty && !out.contains(cleaned) && out.count < 3 {
+                    out.append(cleaned)
+                }
+            }
+        }
+        return out.joined(separator: " ")
+    }
+
+    private func formURLEncode(_ pairs: [(String, String)]) -> Data {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        let str = pairs.map { k, v in
+            let ek = k.addingPercentEncoding(withAllowedCharacters: allowed) ?? k
+            let ev = v.addingPercentEncoding(withAllowedCharacters: allowed) ?? v
+            return "\(ek)=\(ev)"
+        }.joined(separator: "&")
+        return Data(str.utf8)
+    }
+
+    func fetchForumPortalState(clientId: String, completion: @escaping (Result<ForumPortalState, Error>) -> Void) {
+        requestForumClaimLink(clientId: clientId) { [weak self] res in
+            guard let self = self else { return }
+            switch res {
+            case .failure(let err):
+                completion(.failure(err))
+            case .success(let claim):
+                let origin: String
+                if let scheme = claim.url.scheme, let host = claim.url.host {
+                    let portPart = claim.url.port.map { ":\($0)" } ?? ""
+                    origin = "\(scheme)://\(host)\(portPart)"
+                } else {
+                    origin = "https://yigitzra1n.com"
+                }
+                let forumURL = URL(string: "\(origin)/forum/") ?? self.defaultForumURL
+                var req = URLRequest(url: claim.url)
+                req.cachePolicy = .reloadIgnoringLocalCacheData
+                req.timeoutInterval = 10
+                req.setValue("en", forHTTPHeaderField: "Accept-Language")
+                URLSession.shared.dataTask(with: req) { data, _, _ in
+                    let html = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                    let mode: String
+                    if html.contains("name=\"action\" value=\"login\"") || html.contains("value=\"login\" name=\"action\"") {
+                        mode = "login"
+                    } else if html.contains("name=\"action\" value=\"claim\"") || html.contains("value=\"claim\" name=\"action\"") {
+                        mode = "claim"
+                    } else {
+                        mode = "unknown"
+                    }
+                    completion(.success(ForumPortalState(mode: mode, url: claim.url, forumURL: forumURL)))
+                }.resume()
+            }
+        }
+    }
+
+    func createForumAccount(clientId: String, username: String, password1: String, password2: String, completion: @escaping (Result<ForumAccountCreated, Error>) -> Void) {
+        let cid = clientId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let uname = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard uname.range(of: "^[a-zA-Z0-9_]{3,24}$", options: .regularExpression) != nil else {
+            completion(.failure(NSError(domain: "forum", code: 400, userInfo: [NSLocalizedDescriptionKey: "Username must be 3-24 characters (A-Z, 0-9, or _)."])))
+            return
+        }
+        guard password1.count >= 12 && password1.count <= 512 else {
+            completion(.failure(NSError(domain: "forum", code: 400, userInfo: [NSLocalizedDescriptionKey: "Password must be at least 12 characters long."])))
+            return
+        }
+        guard password1 == password2 else {
+            completion(.failure(NSError(domain: "forum", code: 400, userInfo: [NSLocalizedDescriptionKey: "Passwords do not match."])))
+            return
+        }
+
+        requestForumClaimLink(clientId: cid) { [weak self] res in
+            guard let self = self else { return }
+            switch res {
+            case .failure(let err):
+                completion(.failure(err))
+            case .success(let claim):
+                guard let scheme = claim.url.scheme, let host = claim.url.host else {
+                    completion(.failure(NSError(domain: "forum", code: 502, userInfo: [NSLocalizedDescriptionKey: "Invalid forum URL."])))
+                    return
+                }
+                let portPart = claim.url.port.map { ":\($0)" } ?? ""
+                let origin = "\(scheme)://\(host)\(portPart)"
+                guard let postURL = URL(string: "\(origin)/forum/id/\(cid)/") else {
+                    completion(.failure(NSError(domain: "forum", code: 502, userInfo: [NSLocalizedDescriptionKey: "Invalid forum portal URL."])))
+                    return
+                }
+                let forumURL = URL(string: "\(origin)/forum/") ?? self.defaultForumURL
+                let cfg = URLSessionConfiguration.ephemeral
+                cfg.httpCookieAcceptPolicy = .always
+                cfg.httpShouldSetCookies = true
+                let sess = URLSession(configuration: cfg)
+
+                var getReq = URLRequest(url: claim.url)
+                getReq.timeoutInterval = 12
+                getReq.setValue("en", forHTTPHeaderField: "Accept-Language")
+                sess.dataTask(with: getReq) { gData, _, gErr in
+                    if let gErr = gErr {
+                        completion(.failure(NSError(domain: "forum", code: -1, userInfo: [NSLocalizedDescriptionKey: "Could not reach the forum portal (\(gErr.localizedDescription))."])))
+                        return
+                    }
+                    let gHtml = gData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                    if gHtml.contains("name=\"action\" value=\"login\"") {
+                        completion(.failure(NSError(domain: "forum", code: 409, userInfo: [NSLocalizedDescriptionKey: "This yigitzra1n ID already has a forum account. Tap Open in Safari to sign in."])))
+                        return
+                    }
+                    guard let csrf = self.extractInputValue(html: gHtml, name: "csrfmiddlewaretoken"),
+                          let sigTs = self.extractInputValue(html: gHtml, name: "ts"),
+                          let sigVal = self.extractInputValue(html: gHtml, name: "sig"),
+                          !csrf.isEmpty, !sigTs.isEmpty, !sigVal.isEmpty else {
+                        let emsg = self.extractHTMLErrors(html: gHtml)
+                        completion(.failure(NSError(domain: "forum", code: 502, userInfo: [NSLocalizedDescriptionKey: emsg.isEmpty ? "Could not load signup form. Use Open in Safari instead." : emsg])))
+                        return
+                    }
+
+                    var postReq = URLRequest(url: postURL)
+                    postReq.httpMethod = "POST"
+                    postReq.timeoutInterval = 12
+                    postReq.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+                    postReq.setValue("en", forHTTPHeaderField: "Accept-Language")
+                    postReq.setValue(claim.url.absoluteString, forHTTPHeaderField: "Referer")
+                    postReq.setValue(origin, forHTTPHeaderField: "Origin")
+                    postReq.httpBody = self.formURLEncode([
+                        ("csrfmiddlewaretoken", csrf),
+                        ("action", "claim"),
+                        ("ts", sigTs),
+                        ("sig", sigVal),
+                        ("username", uname),
+                        ("password1", password1),
+                        ("password2", password2),
+                    ])
+
+                    sess.dataTask(with: postReq) { pData, pResp, pErr in
+                        if let pErr = pErr {
+                            completion(.failure(NSError(domain: "forum", code: -1, userInfo: [NSLocalizedDescriptionKey: "Could not reach the forum portal (\(pErr.localizedDescription))."])))
+                            return
+                        }
+                        let pCode = (pResp as? HTTPURLResponse)?.statusCode ?? 0
+                        let finalStr = pResp?.url?.absoluteString ?? ""
+                        let pHtml = pData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                        if finalStr.contains("/forum/my-data") || pHtml.contains("Account created") {
+                            completion(.success(ForumAccountCreated(username: uname, url: postURL, forumURL: forumURL)))
+                            return
+                        }
+                        if pCode == 429 {
+                            completion(.failure(NSError(domain: "forum", code: 429, userInfo: [NSLocalizedDescriptionKey: "Too many account creation attempts. Please try again later."])))
+                            return
+                        }
+                        let emsg = self.extractHTMLErrors(html: pHtml)
+                        completion(.failure(NSError(domain: "forum", code: pCode == 200 ? 400 : pCode, userInfo: [NSLocalizedDescriptionKey: emsg.isEmpty ? "Could not create account. Check username and password." : emsg])))
+                    }.resume()
+                }.resume()
+            }
+        }
     }
 
     func fetchOtaManifest(from urlString: String, completion: @escaping (Result<OtaManifest, Error>) -> Void) {

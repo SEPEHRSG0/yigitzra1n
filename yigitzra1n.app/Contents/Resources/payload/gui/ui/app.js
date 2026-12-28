@@ -596,7 +596,9 @@
     stopManualDfu();
     dfuStartBtn.disabled = true;
     dfuResetBtn.disabled = false;
-    dfuSyncState.textContent = "Manual timer";
+    const manualInRecovery = Boolean(lastDevice && lastDevice.mode === "Recovery");
+    let manualRebootSent = false;
+    dfuSyncState.textContent = manualInRecovery ? "Manual timer (auto-reboot)" : "Manual timer";
     const t0 = performance.now();
     const tick = () => {
       const sec = (performance.now() - t0) / 1000;
@@ -608,6 +610,10 @@
         dfuDesc.textContent = `Place fingers on POWER (right side) and ${btn2}.`;
         dfuCount.textContent = `${Math.ceil(3 - sec)}s`;
       } else if (sec < 7) {
+        if (manualInRecovery && !manualRebootSent && sec >= 5.0) {
+          manualRebootSent = true;
+          api("/api/dfu_reboot", { method: "POST", body: "{}" }).catch(() => {});
+        }
         setDfuPins(true, true);
         dfuTitle.textContent = `Hold POWER + ${btn2} (4s)`;
         dfuDesc.textContent = "Keep holding both buttons together.";

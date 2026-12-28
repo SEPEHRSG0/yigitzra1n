@@ -65,6 +65,7 @@ PATCH_VERSIONS: dict[str, str] = {
     "siri_mic_fix": "1.0",
     "jetsam_stability": "1.0",
     "camera_video_fix": "1.0",
+    "camera_orientation_fix": "1.0",
 }
 
 ADHOC_SIGN_TARGETS: tuple[tuple[str, str], ...] = (

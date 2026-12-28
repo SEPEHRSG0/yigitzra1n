@@ -995,16 +995,24 @@ static NSDictionary *read_hardware_telemetry(void) {
 }
 
 static BOOL a10_d101_camera_needs_fix(void) {
-    NSString *p = @"/System/Library/PrivateFrameworks/CMCapture.framework/D101/AVCaptureSession.plist";
-    if (access(p.UTF8String, R_OK) != 0) return NO;
-    NSDictionary *d = read_plist_dict(p);
-    NSArray *devs = [d[@"AVCaptureDevices"] isKindOfClass:[NSArray class]] ? d[@"AVCaptureDevices"] : nil;
-    for (id item in devs) {
-        if (![item isKindOfClass:[NSDictionary class]]) continue;
-        NSString *uname = [item[@"uniqueName"] isKindOfClass:[NSString class]] ? item[@"uniqueName"] : @"";
-        if ([uname isEqualToString:@"Back Camera"]) {
-            NSInteger scheme = [item[@"stillImageNoiseReductionAndFusionScheme"] integerValue];
-            if (scheme != 2) return YES;
+    NSString *d101Path = @"/System/Library/PrivateFrameworks/CMCapture.framework/D101/AVCaptureSession.plist";
+    if (access(d101Path.UTF8String, R_OK) != 0) return NO;
+    NSArray<NSString *> *paths = @[
+        d101Path,
+        @"/System/Library/PrivateFrameworks/CMCapture.framework/J171/AVCaptureSession.plist",
+        @"/System/Library/PrivateFrameworks/CMCapture.framework/J172/AVCaptureSession.plist"
+    ];
+    for (NSString *p in paths) {
+        if (access(p.UTF8String, R_OK) != 0) continue;
+        NSDictionary *d = read_plist_dict(p);
+        NSArray *devs = [d[@"AVCaptureDevices"] isKindOfClass:[NSArray class]] ? d[@"AVCaptureDevices"] : nil;
+        for (id item in devs) {
+            if (![item isKindOfClass:[NSDictionary class]]) continue;
+            NSString *uname = [item[@"uniqueName"] isKindOfClass:[NSString class]] ? item[@"uniqueName"] : @"";
+            if ([uname isEqualToString:@"Back Camera"] || [uname isEqualToString:@"Front Camera"]) {
+                NSInteger scheme = [item[@"stillImageNoiseReductionAndFusionScheme"] integerValue];
+                if (scheme != 2) return YES;
+            }
         }
     }
     return NO;
@@ -1127,13 +1135,13 @@ static NSDictionary *read_installed_patches(void) {
         if (a10_d101_camera_needs_fix()) {
             [a10Out removeObjectForKey:@"a10_d101_camera_fix"];
         } else if (!a10Out[@"a10_d101_camera_fix"]) {
-            a10Out[@"a10_d101_camera_fix"] = @"1.0.0";
+            a10Out[@"a10_d101_camera_fix"] = @"1.0.1";
         }
         NSArray<NSString *> *legacyN71Ids = @[
             @"sn2400_charger", @"sshd_launcher", @"sb_tweak", @"photos_poster_fix",
             @"notes_fix", @"thermal_relief", @"sileo_dpkg_krw0", @"bbvoice_fix",
             @"vp_audio_fix", @"siri_mic_fix", @"jetsam_stability", @"pmu_kernel_dt",
-            @"health_support"
+            @"health_support", @"camera_orientation_fix"
         ];
         for (NSString *pid in legacyN71Ids) {
             a10Out[pid] = @"99.0.0";
@@ -4840,6 +4848,8 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 }
             } else if ([act isEqualToString:@"kill_photos_poster"]) {
                 run_tool(@"/var/jb/usr/bin/killall", @[@"-9", @"PhotosPosterProvider", @"PosterBoard"]);
+            } else if ([act isEqualToString:@"restart_camera"]) {
+                run_killall_names(@[@"Camera"]);
             } else if ([act isEqualToString:@"restore_thermal_defaults"]) {
                 load_stock_tweaks();
             } else if ([act isEqualToString:@"repair_dpkg"]) {

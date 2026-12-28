@@ -1150,11 +1150,7 @@ finally:
     if [[ "$cur_mode" == "Recovery" ]]; then
       "$irec" -c "setenv auto-boot true" >/dev/null 2>&1 || true
       "$irec" -c "saveenv" >/dev/null 2>&1 || true
-      if [[ "$is_a10" -eq 1 ]]; then
-        in_recovery=0
-      else
-        in_recovery=1
-      fi
+      in_recovery=1
     else
       in_recovery=0
     fi
@@ -1199,13 +1195,13 @@ reboot_fired = False
 for sec in range(1, 5):
     bar = "=" * sec + " " * (4 - sec)
     rem = 4 - sec
+    sleep_until(t_step1 + sec)
     if sec == 2 and in_recovery and not reboot_fired:
         reboot_fired = True
         try:
             subprocess.Popen([irec, "-c", "reboot"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception:
             pass
-    sleep_until(t_step1 + sec)
     if rem > 0:
         sys.stdout.write(f"\r    [{bar}] ({sec}/4 sec — {rem}s left)   ")
     else:

@@ -816,7 +816,7 @@ def main():
                     "a10_sensors_fix": {"version": "1.1.0"},
                     "a10_audio_fix": {"version": "1.1.0"},
                     "a10_thermal_fix": {"version": "1.1.0"},
-                    "a10_d101_camera_fix": {"version": "1.0.0"},
+                    "a10_d101_camera_fix": {"version": "1.0.1"},
                     "a10_carplay_fix": {"version": "1.0.0"},
                     "a10_ellekit_fix": {"version": "1.0.0"},
                     "a10_newterm_fix": {"version": "1.0.0"},

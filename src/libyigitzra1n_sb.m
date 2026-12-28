@@ -21,6 +21,7 @@ typedef struct { double width; double height; } YGSize;
 typedef struct { double x; double y; } YGPoint;
 typedef struct { YGPoint origin; YGSize size; } YGRect;
 typedef struct { double top; double left; double bottom; double right; } YGEdgeInsets;
+typedef struct { double a, b, c, d, tx, ty; } YGAffineTransform;
 
 static inline YGSize YGSizeMake(double w, double h) { YGSize s = {w, h}; return s; }
 static inline YGRect YGRectMake(double x, double y, double w, double h) { YGRect r = {{x, y}, {w, h}}; return r; }
@@ -286,6 +287,7 @@ static void (*g_orig_savcViewWillLayout)(id, SEL) = NULL;
 static void (*g_orig_primaryFrameChanged)(id, SEL, id, YGRect) = NULL;
 static void (*g_orig_setCAFlipbook)(id, SEL, BOOL) = NULL;
 static void (*g_orig_setFlipbookDisabled)(id, SEL, BOOL) = NULL;
+static void (*g_orig_dateSetTransform)(id, SEL, YGAffineTransform) = NULL;
 static NSInteger (*g_orig_bsHomeButtonType)(id, SEL) = NULL;
 static id (*g_orig_homeBtnInit4)(id, SEL, id, NSInteger, id, id) = NULL;
 static id (*g_orig_homeBtnInit2)(id, SEL, id, NSInteger) = NULL;
@@ -1293,6 +1295,22 @@ static void yg_setFlipbookDisabled(id self, SEL _cmd, BOOL disabled) {
     if (g_orig_setFlipbookDisabled) g_orig_setFlipbookDisabled(self, _cmd, YES);
 }
 
+static void yg_dateSetTransform(id self, SEL _cmd, YGAffineTransform t) {
+    if (fabs(t.a - t.d) < 0.01 && t.a >= 0.94 && t.a <= 0.995 &&
+        fabs(t.b) < 0.001 && fabs(t.c) < 0.001 &&
+        fabs(t.tx) < 0.01 && fabs(t.ty) < 0.01) {
+        static BOOL logged_aod_tf = NO;
+        if (!logged_aod_tf) {
+            logged_aod_tf = YES;
+            char buf[96];
+            snprintf(buf, sizeof(buf), "neutralized AOD date scale transform %.3f -> 1.000", t.a);
+            write_log(buf);
+        }
+        t = (YGAffineTransform){1.0, 0.0, 0.0, 1.0, 0.0, 0.0};
+    }
+    if (g_orig_dateSetTransform) g_orig_dateSetTransform(self, _cmd, t);
+}
+
 static NSInteger yg_bsHomeButtonType(id self, SEL _cmd) {
     (void)self;
     (void)_cmd;
@@ -1798,6 +1816,12 @@ static void yigitzra1n_sb_init(void) {
                     g_orig_setFlipbookDisabled = (void (*)(id, SEL, BOOL))method_getImplementation(mSetDis);
                     method_setImplementation(mSetDis, (IMP)yg_setFlipbookDisabled);
                 }
+            }
+            dlopen("/System/Library/PrivateFrameworks/SpringBoardFoundation.framework/SpringBoardFoundation", RTLD_LAZY);
+            Class dateCls = objc_getClass("SBFLockScreenDateView");
+            if (dateCls) {
+                install_local_method(dateCls, "setTransform:", "v", 3,
+                                     (IMP)yg_dateSetTransform, (IMP *)&g_orig_dateSetTransform);
             }
             write_log("hooked AOD LCD flipbook disable");
         }

@@ -1,8 +1,8 @@
-# yigitzra1n v5.4.10
+# yigitzra1n v5.4.11
 
 **iOS 16.7.16 for iPhone 6s and iOS 18.7.12 for iPhone 7 Plus & iPhone 7 — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
-> [English](#whats-new-in-v5410) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v5411) · [Türkçe](#türkçe)
 
 <img src="docs/devices.jpg" alt="iPhone 6s running iOS 16.7.16 and iPhone 7 Plus running iOS 18.7.12 with yigitzra1n" width="480" />
 
@@ -13,7 +13,14 @@ I built yigitzra1n to install and tethered-boot newer iOS releases on devices Ap
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
-## What's new in v5.4.10
+## What's new in v5.4.11
+
+- **Fixed Easy DFU / Guided DFU auto-reboot on iPhone 7 / 7 Plus and exact 2s timing (`yigitzra1n.sh`, `gui_bridge.py`, `app.js`):** Removed the `is_a10` skip that prevented `irecovery -c reboot` from being sent in Recovery mode on A10 devices, moved the reboot trigger after `sleep_until(t_step1 + sec)` so it fires at the exact 2nd second (`t = 2.0 s`) instead of the 1st second (`t = 1.0 s`), and added the same 2s auto-reboot (`/api/dfu_reboot`) to the Desktop GUI's Manual DFU timer when a device is connected in Recovery mode.
+- **Fixed iPhone 6s Camera.app iPad-style landscape UI rotation (#28, `camera_orientation_fix` v1.0.0):** Updated `libn71m_avgestalt.dylib` to return `NO` for `CAMCaptureCapabilities.isSplitScreenSupported` and lock `CAMViewfinderViewController` interface orientations to Portrait inside `com.apple.camera`, keeping the shutter bar fixed in landscape while preserving icon and EXIF rotation. Delivered both in new RootFS builds and as an on-device OTA patch.
+- **Fixed iPhone 6s Always-On Display clock jump (`sb_tweak` v5.4.11):** Neutralized the un-animated `0.97x` OLED burn-in scale transform on `SBFLockScreenDateView` when `aod_lcd_fix` is active so the Lock Screen clock no longer teleports `+10 pt` down when entering/exiting AOD on LCD.
+- **Fixed iPhone 7 (`D101AP`) `a10_d101_camera_fix` OTA detection (`v1.0.1`):** Extended `a10_d101_camera_needs_fix()` in `yigitzra1n-helper` to check both `Back Camera` and `Front Camera` across `D101`, `J171`, and `J172` `AVCaptureSession.plist` files so existing iPhone 7 installs do not falsely skip the OTA patch.
+
+### Earlier in v5.4.10
 
 - **Fixed iPhone 7 (`D101AP`, `iPhone9,3`) `cameracaptured` crash (`a10_d101_camera_fix` v1.0.0):** Single-camera iPhone 7 previously inherited `stillImageNoiseReductionAndFusionScheme = 1`, which made iOS 18 `CMCapture` instantiate legacy `BWSISNode` without `StillImageStabilization` keys and abort (`-[BWGraph addNode:error:]`). Set `stillImageNoiseReductionAndFusionScheme = 2` (matching single-camera A10 iPad 7 `J171` GNR) for both Back and Front cameras in `a10_overlay_plists.py` and shipped an on-device OTA fix (`fix_a10_d101_camera`) in `yigitzra1n-helper`.
 - **iPhone 6s `yigitzra1n.app` instant startup & self-update auto-relaunch:** Eliminated cold startup stalls and Jetsam pressure on 6s (`0.18–0.32 s` helper status instead of `36 s` CoreTelephony XPC hang) by replacing full binary scans with 64 KB header reads, reading cached SIM state before `CTSIMSupportGetSIMStatus` (with a 1.5 s GCD timeout), serializing `HelperBridge`, and loading cached `DeviceStatus` immediately on launch. App self-updates now cleanly relaunch `yigitzra1n.app` via detached `uiopen`.
@@ -221,7 +228,14 @@ Apple'ın iOS 15'ten sonra desteğini kestiği cihazlara güncel iOS sürümleri
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
-## v5.4.10 ile neler yeni?
+## v5.4.11 ile neler yeni?
+
+- **Easy DFU / Guided DFU otomatik reboot (iPhone 7 / 7 Plus) ve 2. saniye zamanlaması düzeltildi (`yigitzra1n.sh`, `gui_bridge.py`, `app.js`):** A10 cihazlarda Recovery modundayken `irecovery -c reboot` gönderilmesini engelleyen `is_a10` atlaması kaldırıldı, reboot komutu `sleep_until` sonrasına alınarak 1. saniye yerine tam **2. saniyede** (`t = 2.0 sn`) ateşlenecek şekilde düzeltildi ve masaüstü arayüzünün Manual DFU sayacına da Recovery modunda 2. saniye otomatik reboot (`/api/dfu_reboot`) eklendi.
+- **iPhone 6s Kamera uygulamasının iPad gibi yan dönmesi düzeltildi (#28, `camera_orientation_fix` v1.0.0):** `libn71m_avgestalt.dylib` içinde `com.apple.camera` için `CAMCaptureCapabilities.isSplitScreenSupported -> NO` ve `CAMViewfinderViewController` dikey kilidi eklendi; deklanşör çubuğu sabit kalırken ikonlar ve EXIF yönü doğru dönmeye devam eder. Hem yeni RootFS derlemelerinde hem cihaz içi OTA yaması olarak sunuluyor.
+- **iPhone 6s AOD geçişinde saat ışınlanması düzeltildi (`sb_tweak` v5.4.11):** `aod_lcd_fix` açıkken `SBFLockScreenDateView setTransform:` üzerindeki animasyonsuz `0.97x` küçültme transform'u `1.0` değerine sabitlendi; AOD açılıp kapanırken saat artık zıplamıyor.
+- **iPhone 7 (`D101AP`) `a10_d101_camera_fix` OTA algılama düzeltmesi (`v1.0.1`):** `yigitzra1n-helper` içindeki `a10_d101_camera_needs_fix()` artık `D101`, `J171` ve `J172` dosyalarının tümünde hem arka hem ön kamerayı kontrol ediyor.
+
+### v5.4.10 ile gelenler
 
 - **iPhone 7 (`D101AP`, `iPhone9,3`) `cameracaptured` çökmesi düzeltildi (`a10_d101_camera_fix` v1.0.0):** Tek kameralı iPhone 7'de `stillImageNoiseReductionAndFusionScheme = 1` kaldığı için iOS 18 `CMCapture` eski `BWSISNode` düğümünü oluşturmaya çalışıp `nil` düğüm hatasıyla çöküyordu (`-[BWGraph addNode:error:]`). Hem `a10_overlay_plists.py` içinde hem de cihaz içi OTA yamasında (`fix_a10_d101_camera`) arka ve ön kamera `stillImageNoiseReductionAndFusionScheme = 2` (tek kameralı A10 `J171` GNR) olarak ayarlandı.
 - **iPhone 6s `yigitzra1n.app` hızlı açılış ve güncelleme sonrası otomatik yeniden açılma:** `CommCenter`/`mediaserverd` tam dosya taramaları 64 KB başlık okumasına indirildi, `read_has_sim()` önce önbellekli SIM dosyasını okuyacak (ve 1.5 sn zaman aşımı koyacak) şekilde düzeltildi (`36 sn -> 0.2 sn`), `HelperBridge` seri hale getirildi ve son cihaz durumu açılışta anında gösteriliyor. Uygulama içi güncellemeden sonra `yigitzra1n.app` arka planda `uiopen` ile otomatik tekrar açılıyor.

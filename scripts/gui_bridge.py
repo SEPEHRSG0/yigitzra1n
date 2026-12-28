@@ -1211,6 +1211,18 @@ def make_handler(state: BridgeState, ui_dir: Path):
                 self._send_json(200 if ok else 409, {"ok": ok})
                 return
 
+            if path == "/api/dfu_reboot":
+                irec = find_tool(state.root_dir, "irecovery")
+                if not irec:
+                    self._send_json(400, {"ok": False, "error": "irecovery not found"})
+                    return
+                try:
+                    subprocess.Popen([irec, "-c", "reboot"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    self._send_json(200, {"ok": True})
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
             if path == "/api/stop":
                 ok = state.stop_command()
                 self._send_json(200, {"ok": ok})

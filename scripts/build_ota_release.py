@@ -196,12 +196,34 @@ def build_extra_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) 
     )
     os.chmod(sudo_shim_bin, 0o755)
 
+    avgestalt_dylib = out_dir / "libn71m_avgestalt.dylib"
+    print("[+] Building libn71m_avgestalt.dylib (arm64-apple-ios15.0)...")
+    subprocess.run(
+        [
+            str(clang),
+            "-isysroot", str(sdk),
+            "-target", "arm64-apple-ios15.0",
+            "-O2", "-Wall", "-Wextra",
+            "-dynamiclib",
+            "-framework", "Foundation",
+            "-Wl,-no_warn_inits",
+            "-install_name", "/usr/lib/libn71m_avgestalt.dylib",
+            str(root / "src/libn71m_avgestalt.m"),
+            "-o", str(avgestalt_dylib),
+        ],
+        check=True,
+        env=env,
+    )
+    subprocess.run(["codesign", "-f", "-s", "-", "--pagesize", "4096", str(avgestalt_dylib)], check=True)
+    os.chmod(avgestalt_dylib, 0o755)
+
     return {
         "sn2400_charger_daemon": charger_bin,
         "libn71m_photosposterfix.dylib": photos_dylib,
         "libn71m_notesfix.dylib": notes_dylib,
         "libn71m_bbvoice.dylib": bbvoice_dylib,
         "libn71m_vpfix.dylib": vpfix_dylib,
+        "libn71m_avgestalt.dylib": avgestalt_dylib,
         "ygr_login_shim": login_shim_bin,
         "ygr_sudo_shim": sudo_shim_bin,
     }
@@ -553,6 +575,7 @@ def main() -> None:
             "files/libn71m_notesfix.dylib": extras["libn71m_notesfix.dylib"],
             "files/libn71m_bbvoice.dylib": extras["libn71m_bbvoice.dylib"],
             "files/libn71m_vpfix.dylib": extras["libn71m_vpfix.dylib"],
+            "files/libn71m_avgestalt.dylib": extras["libn71m_avgestalt.dylib"],
             "files/ygr_login_shim": extras["ygr_login_shim"],
             "files/ygr_sudo_shim": extras["ygr_sudo_shim"],
         }
@@ -757,6 +780,23 @@ def main() -> None:
                 ],
                 "actions": ["install_sudo_bridge"],
             },
+            {
+                "id": "camera_orientation_fix",
+                "version": pv["camera_orientation_fix"],
+                "title": "Camera Landscape UI Fix",
+                "summary": "Stops Camera.app from rotating its full UI like an iPad when holding iPhone 6s in landscape (locks viewfinder to portrait while keeping icon and EXIF rotation).",
+                "requires_respring": False,
+                "requires_reboot": False,
+                "files": [
+                    {
+                        "src": "files/libn71m_avgestalt.dylib",
+                        "dst": "/usr/lib/libn71m_avgestalt.dylib",
+                        "mode": "0755",
+                        "sha256": sha256_file(ota_files["files/libn71m_avgestalt.dylib"]),
+                    }
+                ],
+                "actions": ["restart_camera"],
+            },
         ]
 
         desktop_only = [
@@ -939,7 +979,7 @@ def main() -> None:
             ),
             {
                 "id": "a10_d101_camera_fix",
-                "version": "1.0.0",
+                "version": "1.0.1",
                 "title": "iPhone 7 (D101) Camera Crash Fix",
                 "summary": "Fixes cameracaptured crash (BWSISNode nil node on iPhone 7 D101AP) by updating stillImageNoiseReductionAndFusionScheme to 2 in CMCapture AVCaptureSession.plist and restarting cameracaptured.",
                 "requires_respring": False,

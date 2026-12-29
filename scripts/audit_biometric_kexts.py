@@ -108,7 +108,8 @@ def parse_segments(data: bytes):
             for _s in range(nsects):
                 sectname = data[so:so+16].split(b"\0", 1)[0].decode("latin1")
                 secseg = data[so+16:so+32].split(b"\0", 1)[0].decode("latin1")
-                addr, size, sec_off = struct.unpack_from("<3Q", data, so + 32)
+                addr, size = struct.unpack_from("<2Q", data, so + 32)
+                sec_off = struct.unpack_from("<I", data, so + 48)[0]
                 sections.append({"name": sectname, "segment": secseg,
                                  "addr": addr, "size": size, "offset": sec_off})
                 so += 80

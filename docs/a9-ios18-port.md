@@ -143,3 +143,33 @@ Therefore the iOS 16 A9 process is useful as a methodological reference (native 
 ### Current safe next step
 
 Continue with static source and binary-format analysis only: enumerate the exact iOS 18 kernel/DeviceTree/SEP inputs, compare architecture and load metadata, and identify whether there is an A9-compatible iOS 18 kernel base. Do not run the existing `03_build_kernel.py` or `04_build_dtree.py` with the iPad 7 IPSW substituted for their iPad 5 arguments, and do not run restore/DFU/flash commands. No N71 iOS 18 kernel, SEP, baseband integration, installer, or boot bundle has been built or boot-tested.
+
+
+## Read-only KernelCache Mach-O inspection
+
+The branch also includes `tools/a9_ios18_kernel_inspect.py`. It reads the
+selected KernelCache IM4P from the three local IPSWs, decompresses the payload
+in memory with the same `pyimg4` package used by the existing build scripts,
+and reports the Mach-O CPU type/subtype, UUID, build-version command (when
+present), load-command counts, segment layout, `__PRELINK_INFO` segment, IM4P
+FourCC, KPP-extra length/hash, and compressed/decompressed SHA-256 values.
+
+Run it on Linux:
+
+```bash
+PYTHON=python3
+[ -x .venv/bin/python3 ] && PYTHON=.venv/bin/python3
+
+"$PYTHON" tools/a9_ios18_kernel_inspect.py \
+  --n71-15 "$HOME/Downloads/iPhone_4.7_15.8.8_19H422_Restore.ipsw" \
+  --j71-16 "$HOME/Downloads/iPad_64bit_TouchID_ASTC_16.7.16_20H392_Restore.ipsw" \
+  --j171-18 "$HOME/Downloads/iPad_10.2_18.7.12_22H390_Restore.ipsw" \
+  --json-out "$HOME/a9-ios18-kernel-macho.json"
+```
+
+The Python environment must have `pyimg4` installed. This tool is read-only:
+it does not write extracted kernel files, patch bytes, sign images, or issue
+device commands. Four synthetic Mach-O parser tests pass; no production
+KernelCache from the user's local IPSWs has been inspected in the development
+workspace. ARM64 identification alone does not establish that an A10 kernel
+can execute on A9.

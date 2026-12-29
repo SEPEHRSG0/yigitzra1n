@@ -151,8 +151,13 @@ The branch also includes `tools/a9_ios18_kernel_inspect.py`. It reads the
 selected KernelCache IM4P from the three local IPSWs, decompresses the payload
 in memory with the same `pyimg4` package used by the existing build scripts,
 and reports the Mach-O CPU type/subtype, UUID, build-version command (when
-present), load-command counts, segment layout, `__PRELINK_INFO` segment, IM4P
-FourCC, KPP-extra length/hash, and compressed/decompressed SHA-256 values.
+present), load-command counts, segment layout, IM4P FourCC, KPP-extra
+length/hash, and compressed/decompressed SHA-256 values. It also reads the
+`__PRELINK_INFO` segment in memory and attempts to decode its plist, reporting
+prelinked Kext bundle identifiers, versions, executable paths, and declared
+`OSBundleLibraries` dependencies. For FAT Mach-O payloads, segment offsets are
+adjusted by the selected architecture-slice offset. This remains a static
+inventory; it does not prove that any Kext can run on N71.
 
 Run it on Linux:
 
@@ -173,3 +178,13 @@ device commands. Four synthetic Mach-O parser tests pass; no production
 KernelCache from the user's local IPSWs has been inspected in the development
 workspace. ARM64 identification alone does not establish that an A10 kernel
 can execute on A9.
+
+
+## Read-only prelinked Kext inventory
+
+The KernelCache inspector now adds a `prelink_info` object to each IPSW report.
+Check `parsed` before interpreting the Kext list. If it is false, retain the
+reported segment hash and first bytes for format investigation; do not infer
+that the firmware contains no Kexts. Compare bundle identifiers and
+`OSBundleLibraries` across N71, J71, and J171, then audit the actual binary
+implementations and hardware dependencies before considering any port.

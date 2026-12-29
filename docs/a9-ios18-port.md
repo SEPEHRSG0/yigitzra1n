@@ -100,3 +100,21 @@ BasebandFirmware, and RestoreRamDisk where present. It is an inventory only:
 matching hashes or the presence of files does not establish cross-device
 compatibility or bootability. No files are extracted to disk and no device
 commands are issued.
+
+## Verified A9 baseline and A10 donor inventory (2026-12-30)
+
+The supplied read-only inventory reports the following:
+
+- A9 baseline: iPhone 6s N71AP, iOS 15.8.8 build 19H422, CPID 0x8000, BDID 0x04. The selected identity contains KernelCache, DeviceTree, SEP, LLB, iBSS, iBEC, RestoreRamDisk, and BasebandFirmware.
+- iOS 18 donor: iPad 7th-generation Wi-Fi J171AP, iPadOS 18.7.12 build 22H390, CPID 0x8010, BDID 0x1c. KernelCache, DeviceTree, SEP, LLB, iBSS, iBEC, and RestoreRamDisk exist in the archive. BasebandFirmware is absent from this Wi-Fi identity; this is expected and is not an IPSW error.
+- The compared KernelCache, DeviceTree, LLB, SEP, and RestoreRamDisk files have different SHA-256 values and sizes. These differences are expected for different SoC generations and device families; they are not evidence of compatibility or incompatibility by themselves.
+
+The original A10 fetch_deps.py source confirms the 18.7.12 J171AP IPSW is used for the A10 pipeline's iOS 18 KernelCache, DeviceTree, AVE, and Cryptex assets. It also fetches separate older donor IPSWs for other inputs, including iPad 7 17.7, iPad Pro 2 17.7, and iPhone 7 / 7 Plus 15.8.8. In particular, the A10 SEP builder uses a separate iPad Pro 2 SEP source and an iPad 7 template; the resulting SEP patch is explicitly T8011-to-T8010. That A10 SEP code and its keys are not an A9 SEP implementation.
+
+Consequently:
+- Keep the downloaded iPad 7 18.7.12 IPSW; it is a valid iOS 18 donor input for analysis and is the same J171AP source used by the existing A10 pipeline.
+- Do not expect this Wi-Fi donor identity to contain modem firmware.
+- Do not use the J171 SEP, A10 SEP builder, A10 LLB patch table, or A10 boot bundle on N71.
+- The iPhone 6s 15.8.8 inventory is only a hardware/boot baseline. The existing custom A9 iOS 16 pipeline additionally uses iPad 5 16.7.16 assets; neither that pipeline nor the A10 iOS 18 pipeline is an A9 iOS 18 port.
+
+No A9 iOS 18 kernel, SEP, DeviceTree, baseband integration, installer, or boot bundle has been built or validated as a result of this inventory.

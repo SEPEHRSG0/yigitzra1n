@@ -145,7 +145,7 @@ _collect_linux_missing() {
   local cmd_now="${TELEMETRY_CMD:-${CMD:-}}"
   local need_hfs=1
   case "$cmd_now" in
-    boot|doctor|activate|panic-check|remove-jb|restore-jb|status|clean) need_hfs=0 ;;
+    boot|doctor|activate|panic-check|remove-jb|restore-jb|status|clean|install-app|install_app|patch|patch-all|patch_all|patch-pmu|patch_pmu|patch-sileo|patch_sileo|patch-thermal|patch_thermal|fix-sileo|fix_sileo) need_hfs=0 ;;
   esac
   local tool
   for tool in curl tar unzip ar python3 clang cc ld.lld llvm-otool zstd iproxy irecovery sshpass 7z mkfs.hfsplus fsck.hfsplus apfs-tool dmg ldid img4 arm64-apple-darwin-ld; do
@@ -477,7 +477,11 @@ $(_linux_udev_install_snippet)"
   if [[ "$pm" == "pacman" ]] && (( rc == 0 )) && [[ "$(id -u)" -ne 0 ]]; then
     local aur_pkgs=()
     command -v irecovery >/dev/null 2>&1 || aur_pkgs+=(libirecovery)
-    if ! command -v fsck.hfsplus >/dev/null 2>&1 || ! command -v mkfs.hfsplus >/dev/null 2>&1; then
+    local _need_hfs_aur=1
+    case "${TELEMETRY_CMD:-${CMD:-}}" in
+      boot|doctor|activate|panic-check|remove-jb|restore-jb|status|clean|install-app|install_app|patch|patch-all|patch_all|patch-pmu|patch_pmu|patch-sileo|patch_sileo|patch-thermal|patch_thermal|fix-sileo|fix_sileo) _need_hfs_aur=0 ;;
+    esac
+    if (( _need_hfs_aur == 1 )) && { ! command -v fsck.hfsplus >/dev/null 2>&1 || ! command -v mkfs.hfsplus >/dev/null 2>&1; }; then
       aur_pkgs+=(hfsprogs)
     fi
     if (( ${#aur_pkgs[@]} > 0 )); then

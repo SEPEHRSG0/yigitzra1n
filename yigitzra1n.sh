@@ -3309,6 +3309,16 @@ if [[ "$RESOLVED_TARGET" == "d111_ios18" || "$RESOLVED_TARGET" == "d101_ios18" |
   export YIGITZRA1N_DEVICE_SOC="t8010"
   export TELEMETRY_META="target=${RESOLVED_TARGET}"
   case "$CMD" in
+    uninstall)
+      echo "[!] 'uninstall' uses the A9 SSH RamDisk flow and is only for iPhone 6s / 6s Plus." >&2
+      echo "    For $A10_LABEL (A10 / iOS 18.7.12), put the phone in DFU and restore stock iOS 15.8.8 via Finder, iTunes, or idevicerestore -e." >&2
+      echo "    WARNING: restoring stock iOS erases all data on the device." >&2
+      exit 1
+      ;;
+    ssh-ramdisk)
+      echo "[!] 'ssh-ramdisk' uses the A9 SSH RamDisk flow and is only for iPhone 6s / 6s Plus." >&2
+      exit 1
+      ;;
     doctor|prepare|install|boot)
       if [[ "$CMD" == "prepare" || "$CMD" == "install" || "$CMD" == "boot" ]]; then
         check_macos_host

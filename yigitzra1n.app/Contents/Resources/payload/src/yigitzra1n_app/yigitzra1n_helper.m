@@ -4565,6 +4565,34 @@ static void der_append_len(NSMutableData *out, size_t vlen) {
     }
 }
 
+static BOOL check_sn2400_driver_loaded(void) {
+    void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
+    if (!iokit) return YES;
+    typedef CFMutableDictionaryRef (*fn_matching)(const char *);
+    typedef uint32_t (*fn_get_service)(uint32_t, CFDictionaryRef);
+    typedef int (*fn_rel)(uint32_t);
+    fn_matching pMatch = (fn_matching)dlsym(iokit, "IOServiceMatching");
+    fn_get_service pGet = (fn_get_service)dlsym(iokit, "IOServiceGetMatchingService");
+    fn_rel pRel = (fn_rel)dlsym(iokit, "IOObjectRelease");
+    BOOL loaded = YES;
+    if (pMatch && pGet && pRel) {
+        CFMutableDictionaryRef m = pMatch("AppleSN2400Charger");
+        if (!m) {
+            loaded = NO;
+        } else {
+            uint32_t svc = pGet(0, m);
+            if (svc) {
+                pRel(svc);
+                loaded = YES;
+            } else {
+                loaded = NO;
+            }
+        }
+    }
+    dlclose(iokit);
+    return loaded;
+}
+
 BOOL check_usb_charger_dt_active(void) {
     void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
     if (!iokit) return NO;
@@ -5143,6 +5171,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
     ensure_rootfs_rw();
 
     NSMutableArray<NSString *> *appliedIds = [NSMutableArray array];
+    NSMutableArray<NSString *> *otaWarnings = [NSMutableArray array];
     NSMutableDictionary<NSString *, NSString *> *manifestUpdates = [NSMutableDictionary dictionary];
     BOOL needsRespring = NO;
     BOOL needsReboot = NO;
@@ -5320,6 +5349,9 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                     print_json(@{@"ok": @NO, @"error": dtErr ?: @"Failed updating Preboot DeviceTree for USB/wall charging"});
                     return 1;
                 }
+                if (!check_sn2400_driver_loaded()) {
+                    [otaWarnings addObject:@"AppleSN2400Charger is not currently active in IOKit (this can be normal before reboot; if charging stays slow after DFU Boot, run 'yigitzra1n patch' from your computer)."];
+                }
             } else if ([act isEqualToString:@"install_sudo_bridge"]) {
                 NSString *sbErr = nil;
                 if (!install_sudo_bridge(&sbErr)) {
@@ -5442,13 +5474,17 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
     [fm removeItemAtPath:tmpDir error:nil];
     ensure_rootfs_ro();
 
-    print_json(@{
+    NSMutableDictionary *resp = [@{
         @"ok": @YES,
         @"applied": appliedIds,
         @"needs_respring": @(needsRespring),
         @"needs_reboot": @(needsReboot),
         @"installed_patches": read_installed_patches()
-    });
+    } mutableCopy];
+    if (otaWarnings.count > 0) {
+        resp[@"warnings"] = otaWarnings;
+    }
+    print_json(resp);
     return 0;
 }
 

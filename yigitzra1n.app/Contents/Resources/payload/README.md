@@ -1,4 +1,4 @@
-# yigitzra1n v6.0.2
+# yigitzra1n v6.0.3
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, and iOS 18.7.12 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
@@ -24,10 +24,11 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 - **SSH & Security:** Fresh installs keep `sshd` on USB localhost by default; added Wi-Fi SSH toggle and root password settings inside `yigitzra1n.app`.
 - **Stability fixes:** Auto-recovery for stale A10 LLB bundles, PosterBoard dylib check on `patch`, and macOS `fetch_deps` mount fix.
 
-### v6.0.2
+### v6.0.3
 
-- Fixed 6s / 6s Plus `prepare` picking up iPhone 7 / 7 Plus (`_P3_`) 15.8.8 IPSWs when both are in the same folder.
-- Added automatic stale LLB (`rc=44`) recovery during A10 `install` Stage 1/2 (not just `boot`).
+- Fixed parallel `codesign` race condition on `Sileo.app` during macOS A10 `prepare` (`stage_procursus_debs.py`).
+- Blocked A10 (`iPhone 7` / `7 Plus`) devices from entering the A9 `uninstall` / `ssh-ramdisk` path and added clearer DFU guidance.
+- Added active Preboot `AppleSN2400Charger` kernel check for iPhone 6s charging updates and skipped HFS tool checks for `install-app` / `patch` on Linux.
 
 ## Supported devices
 
@@ -68,7 +69,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v6.0.2.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v6.0.3.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -147,6 +148,11 @@ Use this at your own risk and always back up your data first. Reach me via the i
 - **X (Twitter):** `@springboard_app`
 
 ## Previous releases
+
+### Earlier in v6.0.2
+
+- Fixed 6s / 6s Plus `prepare` picking up iPhone 7 / 7 Plus (`_P3_`) 15.8.8 IPSWs when both are in the same folder.
+- Added automatic stale LLB (`rc=44`) recovery during A10 `install` Stage 1/2.
 
 ### Earlier in v6.0.1
 
@@ -281,10 +287,11 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 - **SSH ve Güvenlik:** Yeni kurulumlarda `sshd` varsayılan olarak USB üzerinden çalışır; `yigitzra1n.app` içine Wi-Fi SSH ve root parolası ayarları eklendi.
 - **Kararlılık düzeltmeleri:** Eskiyen A10 LLB için otomatik yenileme, `patch` sırasında PosterBoard dylib kontrolü ve macOS `fetch_deps` mount düzeltmesi.
 
-### v6.0.2
+### v6.0.3
 
-- Aynı klasörde iPhone 7 / 7 Plus (`_P3_`) 15.8.8 IPSW'si olduğunda 6s / 6s Plus `prepare` adımının yanlış IPSW seçmesi düzeltildi.
-- A10 `install` Adım 1/2 sırasında eski LLB (`rc=44`) hatasında otomatik TSS yenileme eklendi.
+- macOS A10 `prepare` sırasında `Sileo.app` üzerindeki paralel `codesign` yarış hatası düzeltildi (`stage_procursus_debs.py`).
+- A10 (`iPhone 7` / `7 Plus`) cihazların A9 `uninstall` / `ssh-ramdisk` yoluna düşmesi engellendi ve DFU yönlendirmeleri netleştirildi.
+- iPhone 6s şarj güncellemesine aktif Preboot `AppleSN2400Charger` kernel kontrolü eklendi; Linux'ta `install-app` / `patch` için gereksiz HFS araç kontrolü kaldırıldı.
 
 ## Desteklenen cihazlar
 
@@ -325,7 +332,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.0.2.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.0.3.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash
@@ -404,6 +411,11 @@ Tüm sorumluluk sana ait; başlamadan önce mutlaka yedeğini al. Uygulamadaki *
 - **X (Twitter):** `@springboard_app`
 
 ## Önceki sürümler
+
+### v6.0.2 ile gelenler
+
+- Aynı klasörde iPhone 7 / 7 Plus (`_P3_`) 15.8.8 IPSW'si olduğunda 6s / 6s Plus `prepare` adımının yanlış IPSW seçmesi düzeltildi.
+- A10 `install` Adım 1/2 sırasında eski LLB (`rc=44`) hatasında otomatik TSS yenileme eklendi.
 
 ### v6.0.1 ile gelenler
 

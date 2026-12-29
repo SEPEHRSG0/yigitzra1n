@@ -356,6 +356,13 @@ def check_and_pwn_dfu(force: bool = False) -> None:
         raise RuntimeError(
             f"Unsupported A9 board BDID {bdid}; expected {expect_bdid}."
         )
+    if cpid == "0x8010" or srtg.lower().startswith("iboot-2696"):
+        raise RuntimeError(
+            f"{out.strip()}\n"
+            "A10 device detected (CPID 0x8010 / iPhone 7 or 7 Plus).\n"
+            "This A9 helper only supports iPhone 6s / 6s Plus (CPID 0x8000 / 0x8003). "
+            "Pass --target d111_ios18 (or d101_ios18 / d11_ios18 / d10_ios18) for supported A10 commands."
+        )
     if "cpid: 0x8000" in low:
         board_label = "N66AP" if target_model == "n66" else "N71AP"
         print(

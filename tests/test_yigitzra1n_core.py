@@ -248,13 +248,33 @@ class TestSecurityDefaults(unittest.TestCase):
 
     def test_auto_update_enabled_and_no_downgrade(self):
         su = load_module("test_self_update", "scripts/self_update.py")
-        self.assertGreater(su._parse_semver_tuple("6.0.2"), su._parse_semver_tuple("6.0.1"))
+        self.assertGreater(su._parse_semver_tuple("6.0.3"), su._parse_semver_tuple("6.0.2"))
         self.assertTrue(callable(getattr(su, "get_remote_version", None)))
         su_src = (ROOT / "scripts/self_update.py").read_text(encoding="utf-8")
         self.assertNotIn("fetch_remote_version", su_src)
         sh = (ROOT / "yigitzra1n.sh").read_text(encoding="utf-8")
         self.assertIn("NO_UPDATE=0", sh)
         self.assertIn("YIGITZRA1N_NO_UPDATE", sh)
+
+    def test_v603_guards_and_bundle_grouping(self):
+        sp = load_module("test_stage_procursus", "scripts/stage_procursus_debs.py")
+        jb = Path("/tmp/jb_test")
+        self.assertEqual(
+            sp._bundle_root_for_path(jb / "Applications/Sileo.app/Sileo", jb),
+            jb / "Applications/Sileo.app",
+        )
+        self.assertEqual(
+            sp._bundle_root_for_path(jb / "Applications/Sileo.app/Frameworks/Foo.framework/Foo", jb),
+            jb / "Applications/Sileo.app",
+        )
+        self.assertIsNone(sp._bundle_root_for_path(jb / "usr/bin/ssh", jb))
+        sh = (ROOT / "yigitzra1n.sh").read_text(encoding="utf-8")
+        self.assertIn("uses the A9 SSH RamDisk flow", sh)
+        self.assertIn("WARNING: restoring stock iOS erases all data", sh)
+        pb = (ROOT / "scripts/pongo_boot.py").read_text(encoding="utf-8")
+        self.assertIn("iboot-2696", pb)
+        env_sh = (ROOT / "scripts/00_check_env.sh").read_text(encoding="utf-8")
+        self.assertIn("install-app", env_sh)
 
     def test_a9_ipsw_globs_exclude_iphone7_p3(self):
         import fnmatch

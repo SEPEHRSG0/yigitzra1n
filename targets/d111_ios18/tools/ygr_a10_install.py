@@ -468,7 +468,7 @@ class YgrStreamClient:
                             raise RuntimeError(
                                 f"Device appears to be booted into normal iOS, not the A10 installer ramdisk "
                                 f"({'; '.join(last_normal_ios)}; port {YGR_PORT} closed). "
-                                "Stopped early instead of waiting 150s."
+                                "Unplug briefly, re-enter clean DFU (Power + Volume Down), and re-run install."
                             )
                     else:
                         normal_ios_seen_at = 0.0

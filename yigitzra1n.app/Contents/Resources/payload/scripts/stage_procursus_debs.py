@@ -11,6 +11,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -81,6 +82,12 @@ def sign_binary(binary_path: Path, ent_path: Path = None) -> None:
     if res.returncode == 0:
         return
     err_txt = (res.stderr or res.stdout).strip()
+    if "no such file or directory" in err_txt.lower() and binary_path.is_file():
+        time.sleep(0.05)
+        res_retry = subprocess.run(cmd, capture_output=True, text=True)
+        if res_retry.returncode == 0:
+            return
+        err_txt = (res_retry.stderr or res_retry.stdout).strip()
     if "detritus" in err_txt.lower() or "resource fork" in err_txt.lower():
         with tempfile.TemporaryDirectory(prefix="sign_tmp_", dir=str(_DEFAULT_TMP)) as td_s:
             tmp_bin = Path(td_s) / binary_path.name
@@ -371,43 +378,89 @@ def read_existing_entitlements(bin_path: Path):
         pos = idx
     return None
 
+def _bundle_root_for_path(p: Path, jb_root: Path) -> Path | None:
+    bundle_exts = (".app", ".framework", ".bundle", ".appex", ".xpc", ".kext", ".plugin")
+    try:
+        rel_parts = p.relative_to(jb_root).parts
+    except ValueError:
+        return None
+    cur = jb_root
+    for part in rel_parts[:-1]:
+        cur = cur / part
+        if any(part.endswith(ext) for ext in bundle_exts):
+            return cur
+    return None
+
+
 def resign_tree(jb_root: Path, fallback_ent: Path = None) -> int:
     keep_plain_names = {"Sileo", "giveMeRoot"}
-    targets = [p for p in jb_root.rglob("*") if is_macho(p)]
+    targets = [p for p in jb_root.rglob("*") if not p.is_symlink() and is_macho(p)]
     if not targets:
         return 0
     with tempfile.TemporaryDirectory(prefix="ent_sign_", dir=str(_DEFAULT_TMP)) as td_s:
         td = Path(td_s)
-        jobs: list[tuple[Path, Path | None]] = []
+        standalone_jobs: list[tuple[Path, Path | None]] = []
+        bundle_groups: dict[Path, list[tuple[Path, Path | None]]] = {}
         idx = 0
         for p in targets:
             if p.suffix == ".dylib" or ".dylib." in p.name:
-                jobs.append((p, None))
+                job = (p, None)
             elif p.name in keep_plain_names:
                 orig_ent = read_existing_entitlements(p)
                 if orig_ent is not None:
                     ep = td / f"ent_{idx}.plist"
                     ep.write_bytes(orig_ent)
                     idx += 1
-                    jobs.append((p, ep))
+                    job = (p, ep)
                 else:
-                    jobs.append((p, None))
+                    job = (p, None)
             else:
                 orig_ent = read_existing_entitlements(p)
                 if orig_ent is not None:
                     ep = td / f"ent_{idx}.plist"
                     ep.write_bytes(orig_ent)
                     idx += 1
-                    jobs.append((p, ep))
+                    job = (p, ep)
                 else:
-                    jobs.append((p, fallback_ent))
+                    job = (p, fallback_ent)
+            broot = _bundle_root_for_path(p, jb_root)
+            if broot is not None:
+                bundle_groups.setdefault(broot, []).append(job)
+            else:
+                standalone_jobs.append(job)
+
+        def _bundle_main_exec_name(broot: Path) -> str:
+            plist_p = broot / "Info.plist"
+            if plist_p.is_file():
+                try:
+                    pl = plistlib.loads(plist_p.read_bytes())
+                    exe = str(pl.get("CFBundleExecutable") or "").strip()
+                    if exe:
+                        return exe
+                except Exception:
+                    pass
+            return broot.stem
+
+        def _sign_bundle_group(broot: Path, group_jobs: list[tuple[Path, Path | None]]) -> None:
+            # Sign deepest members first, with the bundle main executable strictly last
+            # among same-depth siblings, and serially per bundle to avoid codesign races.
+            main_exe = _bundle_main_exec_name(broot)
+            def _sort_key(it: tuple[Path, Path | None]) -> tuple[int, int, str]:
+                p = it[0]
+                is_main_root = 1 if (p.parent == broot and p.name == main_exe) else 0
+                return (is_main_root, -len(p.parts), str(p))
+            group_jobs.sort(key=_sort_key)
+            for bp, bep in group_jobs:
+                sign_binary(bp, bep)
 
         workers = max(1, min(8, os.cpu_count() or 4))
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-            futs = [ex.submit(sign_binary, p, ep) for p, ep in jobs]
+            futs = [ex.submit(sign_binary, p, ep) for p, ep in standalone_jobs]
+            for broot, grp in bundle_groups.items():
+                futs.append(ex.submit(_sign_bundle_group, broot, grp))
             for f in concurrent.futures.as_completed(futs):
                 f.result()
-    return len(jobs)
+    return len(standalone_jobs) + sum(len(g) for g in bundle_groups.values())
 
 def main() -> int:
     ap = argparse.ArgumentParser()

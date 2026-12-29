@@ -1609,6 +1609,53 @@ def apply_health_support_ssh(
     return True, "installed standalone Health & CarPlay support (dylibs, resources, DashBoard, CarPlay apps & daemons)"
 
 
+def _kc_payload_bytes(raw: bytes) -> bytes:
+    pyimg4 = _require_pyimg4()
+    im4p = None
+    try:
+        img = pyimg4.IMG4(raw)
+        if getattr(img, "im4p", None) is not None:
+            im4p = img.im4p
+    except Exception:
+        im4p = None
+    if im4p is None:
+        im4p = pyimg4.IM4P(raw)
+    payload = im4p.payload
+    comp = getattr(payload, "compression", None)
+    if comp is not None and comp != pyimg4.Compression.NONE:
+        payload.decompress()
+    else:
+        try:
+            payload.decompress()
+        except Exception:
+            pass
+    return bytes(payload.data)
+
+
+def fetch_preboot_kc_sn2400_ssh(host: str, pw: str, opts: list[str], uuid: str) -> tuple[bool | None, bytes | None]:
+    """Fetch active Preboot kernelcache once and check for AppleSN2400Charger."""
+    kc_dst = f"/private/preboot/{uuid}/System/Library/Caches/com.apple.kernelcaches/kernelcache"
+    try:
+        with tempfile.TemporaryDirectory(prefix="yg_sn2400_chk_") as td_s:
+            kc_p = Path(td_s) / "kernelcache.img4"
+            scp_get(host, pw, opts, kc_dst, kc_p)
+            raw = kc_p.read_bytes()
+    except Exception as exc:
+        print(f"  [!] Could not read active Preboot kernelcache for SN2400 check: {exc}")
+        return None, None
+    try:
+        dec = _kc_payload_bytes(raw)
+        return (b"com.apple.driver.AppleSN2400Charger" in dec), raw
+    except Exception as exc:
+        print(f"  [!] Could not parse active Preboot kernelcache for SN2400 check: {exc}")
+        return None, raw
+
+
+def preboot_kc_has_sn2400_ssh(host: str, pw: str, opts: list[str], uuid: str) -> bool | None:
+    has_sn, _raw = fetch_preboot_kc_sn2400_ssh(host, pw, opts, uuid)
+    return has_sn
+
+
 def check_device_needs_kernel(args: argparse.Namespace) -> int:
     try:
         with usb_ssh.open_usb_ssh(host=args.host, explicit_port=args.port, wait_tries=15) as (host, _port, pw, opts):
@@ -1616,11 +1663,23 @@ def check_device_needs_kernel(args: argparse.Namespace) -> int:
             if not exists:
                 return 1
             need, cur, target = needs_patch(manifest, "pmu_kernel_dt", force=False)
-            if not need:
-                print(f"[=] Device patches.json already has pmu_kernel_dt v{cur} (target v{target}); skipping kernel/DT rebuild.")
-                return 0
-            print(f"[*] Device pmu_kernel_dt needs update ({cur or 'none'} -> v{target}).")
-            return 1
+            if need:
+                print(f"[*] Device pmu_kernel_dt needs update ({cur or 'none'} -> v{target}).")
+                return 1
+            try:
+                uuid, _board = detect_device_info(host, pw, opts)
+                has_sn = preboot_kc_has_sn2400_ssh(host, pw, opts, uuid)
+                if has_sn is False:
+                    print("[*] Active Preboot kernelcache is missing AppleSN2400Charger — scheduling PMU kernel rebuild.")
+                    return 1
+                if has_sn is None:
+                    print("[!] Could not verify AppleSN2400Charger in active Preboot kernelcache; proceeding with kernel check.")
+                    return 1
+            except Exception as exc:
+                print(f"[!] SN2400 preflight check failed ({exc}); proceeding with kernel check.")
+                return 1
+            print(f"[=] Device patches.json already has pmu_kernel_dt v{cur} (target v{target}); skipping kernel/DT rebuild.")
+            return 0
     except Exception:
         return 1
 
@@ -1670,6 +1729,14 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
         for name in PATCH_VERSIONS:
             plan[name] = needs_patch(manifest, name, force=args.force)
 
+        cached_orig_kc_bytes: bytes | None = None
+        if not plan["pmu_kernel_dt"][0]:
+            has_sn, cached_orig_kc_bytes = fetch_preboot_kc_sn2400_ssh(host, pw, opts, uuid)
+            if has_sn is False:
+                print("  [!] Active Preboot kernelcache is missing AppleSN2400Charger — forcing pmu_kernel_dt update.")
+                plan["pmu_kernel_dt"] = (True, plan["pmu_kernel_dt"][1], PATCH_VERSIONS["pmu_kernel_dt"])
+            elif has_sn is None:
+                print("  [!] Could not verify AppleSN2400Charger in active Preboot kernelcache — keeping existing plan.")
         if not plan["photos_poster_fix"][0] and not is_photos_poster_fix_installed_ssh(host, pw, opts):
             plan["photos_poster_fix"] = (True, plan["photos_poster_fix"][1], PATCH_VERSIONS["photos_poster_fix"])
         if not plan["posterboard_alpha_fix"][0] and not is_posterboard_alpha_fix_installed_ssh(host, pw, opts):
@@ -1740,9 +1807,13 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
                 orig_kc_p = td / "kc_orig.img4"
                 orig_dt_p = td / "dt_orig.img4"
 
-                scp_get(host, pw, opts, kc_dst, orig_kc_p)
+                if cached_orig_kc_bytes is not None:
+                    orig_kc_bytes = cached_orig_kc_bytes
+                    orig_kc_p.write_bytes(orig_kc_bytes)
+                else:
+                    scp_get(host, pw, opts, kc_dst, orig_kc_p)
+                    orig_kc_bytes = orig_kc_p.read_bytes()
                 scp_get(host, pw, opts, dt_dst, orig_dt_p)
-                orig_kc_bytes = orig_kc_p.read_bytes()
                 orig_dt_bytes = orig_dt_p.read_bytes()
 
                 mac_bak.mkdir(parents=True, exist_ok=True)

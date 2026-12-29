@@ -248,13 +248,28 @@ class TestSecurityDefaults(unittest.TestCase):
 
     def test_auto_update_enabled_and_no_downgrade(self):
         su = load_module("test_self_update", "scripts/self_update.py")
-        self.assertGreater(su._parse_semver_tuple("6.0.1"), su._parse_semver_tuple("6.0.0"))
+        self.assertGreater(su._parse_semver_tuple("6.0.2"), su._parse_semver_tuple("6.0.1"))
         self.assertTrue(callable(getattr(su, "get_remote_version", None)))
         su_src = (ROOT / "scripts/self_update.py").read_text(encoding="utf-8")
         self.assertNotIn("fetch_remote_version", su_src)
         sh = (ROOT / "yigitzra1n.sh").read_text(encoding="utf-8")
         self.assertIn("NO_UPDATE=0", sh)
         self.assertIn("YIGITZRA1N_NO_UPDATE", sh)
+
+    def test_a9_ipsw_globs_exclude_iphone7_p3(self):
+        import fnmatch
+        env_txt = (ROOT / "config/firmware_urls.env").read_text(encoding="utf-8")
+        globs = {}
+        for line in env_txt.splitlines():
+            if line.startswith(("IPSW_6S_1588_GLOB=", "IPSW_6SP_1588_GLOB=")):
+                k, v = line.split("=", 1)
+                globs[k] = v.strip().strip('"')
+        self.assertTrue(fnmatch.fnmatch("iPhone_4.7_15.8.8_19H422_Restore.ipsw", globs["IPSW_6S_1588_GLOB"]))
+        self.assertFalse(fnmatch.fnmatch("iPhone_4.7_P3_15.8.8_19H422_Restore.ipsw", globs["IPSW_6S_1588_GLOB"]))
+        self.assertTrue(fnmatch.fnmatch("iPhone_5.5_15.8.8_19H422_Restore.ipsw", globs["IPSW_6SP_1588_GLOB"]))
+        self.assertFalse(fnmatch.fnmatch("iPhone_5.5_P3_15.8.8_19H422_Restore.ipsw", globs["IPSW_6SP_1588_GLOB"]))
+        ap_src = (ROOT / "targets/d111_ios18/tools/a10_pipeline.py").read_text(encoding="utf-8")
+        self.assertGreaterEqual(ap_src.count("_run_a10_boot_with_stale_recovery("), 4)
 
 
 class TestSyntaxChecks(unittest.TestCase):

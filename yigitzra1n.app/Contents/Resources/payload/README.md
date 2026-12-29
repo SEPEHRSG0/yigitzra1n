@@ -1,4 +1,4 @@
-# yigitzra1n v6.0.1
+# yigitzra1n v6.0.2
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, and iOS 18.7.12 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
@@ -24,9 +24,10 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 - **SSH & Security:** Fresh installs keep `sshd` on USB localhost by default; added Wi-Fi SSH toggle and root password settings inside `yigitzra1n.app`.
 - **Stability fixes:** Auto-recovery for stale A10 LLB bundles, PosterBoard dylib check on `patch`, and macOS `fetch_deps` mount fix.
 
-### v6.0.1
+### v6.0.2
 
-- Fixed a `NameError` in `scripts/self_update.py` that broke automatic updates on `v6.0.0`. (If you're on `v6.0.0`, download `yigitzra1n-v6.0.1.zip` or run `yigitzra1n update --force` once.)
+- Fixed 6s / 6s Plus `prepare` picking up iPhone 7 / 7 Plus (`_P3_`) 15.8.8 IPSWs when both are in the same folder.
+- Added automatic stale LLB (`rc=44`) recovery during A10 `install` Stage 1/2 (not just `boot`).
 
 ## Supported devices
 
@@ -67,7 +68,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v6.0.1.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v6.0.2.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -146,6 +147,10 @@ Use this at your own risk and always back up your data first. Reach me via the i
 - **X (Twitter):** `@springboard_app`
 
 ## Previous releases
+
+### Earlier in v6.0.1
+
+- Fixed a `NameError` in `scripts/self_update.py` that broke automatic updates on `v6.0.0`.
 
 ### Earlier in v5.4.14
 
@@ -276,9 +281,10 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 - **SSH ve Güvenlik:** Yeni kurulumlarda `sshd` varsayılan olarak USB üzerinden çalışır; `yigitzra1n.app` içine Wi-Fi SSH ve root parolası ayarları eklendi.
 - **Kararlılık düzeltmeleri:** Eskiyen A10 LLB için otomatik yenileme, `patch` sırasında PosterBoard dylib kontrolü ve macOS `fetch_deps` mount düzeltmesi.
 
-### v6.0.1
+### v6.0.2
 
-- `v6.0.0`'da otomatik güncellemeyi bozan `scripts/self_update.py` içindeki `NameError` hatası düzeltildi. (`v6.0.0` kullanıyorsan bir kerelik `yigitzra1n-v6.0.1.zip` indir veya `yigitzra1n update --force` çalıştır.)
+- Aynı klasörde iPhone 7 / 7 Plus (`_P3_`) 15.8.8 IPSW'si olduğunda 6s / 6s Plus `prepare` adımının yanlış IPSW seçmesi düzeltildi.
+- A10 `install` Adım 1/2 sırasında eski LLB (`rc=44`) hatasında otomatik TSS yenileme eklendi.
 
 ## Desteklenen cihazlar
 
@@ -319,7 +325,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.0.1.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.0.2.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash
@@ -398,6 +404,10 @@ Tüm sorumluluk sana ait; başlamadan önce mutlaka yedeğini al. Uygulamadaki *
 - **X (Twitter):** `@springboard_app`
 
 ## Önceki sürümler
+
+### v6.0.1 ile gelenler
+
+- `v6.0.0`'da otomatik güncellemeyi bozan `scripts/self_update.py` içindeki `NameError` hatası düzeltildi.
 
 ### v5.4.14 ile gelenler
 

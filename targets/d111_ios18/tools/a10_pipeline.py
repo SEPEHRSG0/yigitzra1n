@@ -1162,7 +1162,7 @@ def cmd_install(ecid: str, stage: int = 2, board: str = "d111ap") -> int:
         ]
         if os.path.isfile(llb_s1):
             s1_cmd += ["--llb", llb_s1]
-        subprocess.check_call(s1_cmd, env=env)
+        _run_a10_boot_with_stale_recovery(s1_cmd, env, deps_dir, boot_dir, ecid, board)
         subprocess.check_call([
             sys.executable, os.path.join(SCRIPT_DIR, "ygr_a10_install.py"),
             "--build-dir", deps_dir,
@@ -1188,10 +1188,10 @@ def cmd_install(ecid: str, stage: int = 2, board: str = "d111ap") -> int:
         os.path.join(BUILD_DIR, "ygr_binpack.dmg"),
     ], "A10 install + boot prerequisites")
     print("[*] Booting installer ramdisk...", flush=True)
-    subprocess.check_call([
+    _run_a10_boot_with_stale_recovery([
         sys.executable, os.path.join(SCRIPT_DIR, "a10_boot.py"),
         "--llb", llb, "--sep", sep, "--ramdisk", rd_dmg, "--ecid", ecid, "--board", board, "--no-overlay",
-    ], env=env)
+    ], env, deps_dir, boot_dir, ecid, board)
     cmd = [
         sys.executable, os.path.join(SCRIPT_DIR, "ygr_a10_install.py"),
         "--build-dir", deps_dir,

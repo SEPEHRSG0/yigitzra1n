@@ -199,6 +199,7 @@ def parse_macho64(data: bytes) -> dict[str, Any]:
         "segments": segments,
         "prelink_info_segment": prelink,
         "payload_size_bytes": len(data),
+        "fat_architectures": fat_architectures,
     }
 
 
@@ -254,7 +255,6 @@ def inspect_ipsw(path: Path, board: str, chip_id: int, board_id: int) -> dict[st
         "kpp_extra_size_bytes": len(extra) if extra else 0,
         "kpp_extra_sha256": hashlib.sha256(extra).hexdigest() if extra else None,
         "decompressed_kernel_sha256": hashlib.sha256(payload).hexdigest(),
-        "fat_architectures": fat_architectures,
         "macho": parse_macho64(payload),
     }
 

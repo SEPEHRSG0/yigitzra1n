@@ -62,6 +62,7 @@ for req in \
   "$BIN_DIR/libn71m_sirifix.dylib" \
   "$BIN_DIR/libn71m_notesfix.dylib" \
   "$BIN_DIR/libn71m_photosposterfix.dylib" \
+  "$BIN_DIR/libn71m_posterfix.dylib" \
   "$BIN_DIR/libn71m_bbvoice.dylib" \
   "$BIN_DIR/libn71m_vpfix.dylib" \
   "$BIN_DIR/sleepd_stub" \
@@ -799,6 +800,7 @@ cp -f "$BIN_DIR/libn71m_pridefix.dylib" "$MNT_R16/usr/lib/libn71m_pridefix.dylib
 cp -f "$BIN_DIR/libn71m_sirifix.dylib" "$MNT_R16/usr/lib/libn71m_sirifix.dylib"
 cp -f "$BIN_DIR/libn71m_notesfix.dylib" "$MNT_R16/usr/lib/libn71m_notesfix.dylib"
 cp -f "$BIN_DIR/libn71m_photosposterfix.dylib" "$MNT_R16/usr/lib/libn71m_photosposterfix.dylib"
+cp -f "$BIN_DIR/libn71m_posterfix.dylib" "$MNT_R16/usr/lib/libn71m_posterfix.dylib"
 cp -f "$BIN_DIR/libn71m_bbvoice.dylib" "$MNT_R16/usr/lib/libn71m_bbvoice.dylib"
 cp -f "$BIN_DIR/libn71m_vpfix.dylib" "$MNT_R16/usr/lib/libn71m_vpfix.dylib"
 if [[ -f "$BIN_DIR/libyigitzra1n_sb.dylib" ]]; then
@@ -816,6 +818,7 @@ chown root:wheel \
   "$MNT_R16/usr/lib/libn71m_sirifix.dylib" \
   "$MNT_R16/usr/lib/libn71m_notesfix.dylib" \
   "$MNT_R16/usr/lib/libn71m_photosposterfix.dylib" \
+  "$MNT_R16/usr/lib/libn71m_posterfix.dylib" \
   "$MNT_R16/usr/lib/libn71m_bbvoice.dylib" \
   "$MNT_R16/usr/lib/libn71m_vpfix.dylib"
 chmod 755 \
@@ -828,6 +831,7 @@ chmod 755 \
   "$MNT_R16/usr/lib/libn71m_sirifix.dylib" \
   "$MNT_R16/usr/lib/libn71m_notesfix.dylib" \
   "$MNT_R16/usr/lib/libn71m_photosposterfix.dylib" \
+  "$MNT_R16/usr/lib/libn71m_posterfix.dylib" \
   "$MNT_R16/usr/lib/libn71m_bbvoice.dylib" \
   "$MNT_R16/usr/lib/libn71m_vpfix.dylib"
 
@@ -895,6 +899,7 @@ patch_offline_macho "$MNT_R16/var/staged_system_apps/MobileNotes.app/MobileNotes
 patch_offline_macho "$MNT_R16/Applications/MobileNotes.app/MobileNotes" "MobileNotes.orig" "/usr/lib/libn71m_notesfix.dylib" "com.apple.mobilenotes" "--weak"
 patch_offline_macho "$MNT_R16/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd" "corespeechd.orig" "/usr/lib/libn71m_sirifix.dylib" "com.apple.corespeechd"
 patch_offline_macho "$MNT_R16/System/Library/PrivateFrameworks/PhotosUIPrivate.framework/PlugIns/PhotosPosterProvider.appex/PhotosPosterProvider" "PhotosPosterProvider.orig" "/usr/lib/libn71m_photosposterfix.dylib" "com.apple.PhotosUIPrivate.PhotosPosterProvider" "--weak"
+patch_offline_macho "$MNT_R16/Applications/PosterBoard.app/PosterBoard" "PosterBoard.orig" "/usr/lib/libn71m_posterfix.dylib" "com.apple.PosterBoard" "--weak"
 patch_offline_macho "$MNT_R16/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter" "CommCenter.orig" "/usr/lib/libn71m_bbvoice.dylib" "com.apple.commcenter" "--weak"
 patch_offline_macho "$MNT_R16/usr/sbin/mediaserverd" "mediaserverd.orig" "/usr/lib/libn71m_vpfix.dylib" "com.apple.mediaserverd" "--weak"
 if [[ -f "$MNT_R16/usr/lib/libyigitzra1n_sb.dylib" ]]; then

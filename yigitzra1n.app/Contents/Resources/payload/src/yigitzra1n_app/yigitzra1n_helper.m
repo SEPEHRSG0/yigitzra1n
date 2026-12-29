@@ -1139,6 +1139,7 @@ static NSDictionary *read_installed_patches(void) {
         }
         NSArray<NSString *> *legacyN71Ids = @[
             @"sn2400_charger", @"sshd_launcher", @"sb_tweak", @"photos_poster_fix",
+            @"posterboard_alpha_fix",
             @"notes_fix", @"thermal_relief", @"sileo_dpkg_krw0", @"bbvoice_fix",
             @"vp_audio_fix", @"siri_mic_fix", @"jetsam_stability", @"pmu_kernel_dt",
             @"health_support", @"camera_orientation_fix", @"usb_charger_dt_fix"
@@ -1342,6 +1343,46 @@ static NSDictionary *load_stock_tweaks(void) {
     NSDictionary *cfg = [NSJSONSerialization JSONObjectWithData:raw options:0 error:nil];
     if (![cfg isKindOfClass:[NSDictionary class]]) return nil;
     return cfg;
+}
+
+static NSString *sha256_file_hex(NSString *path);
+static void save_installed_patches_updates(NSDictionary<NSString *, NSString *> *updates, NSString *toolVer);
+static int native_kill_by_name(NSArray<NSString *> *names, int sig);
+
+static BOOL sync_embedded_sb_dylib_if_needed(NSString *appDir) {
+    NSString *baseDir = appDir.length ? appDir : @"/Applications/yigitzra1n.app";
+    NSString *src = [baseDir stringByAppendingPathComponent:@"libyigitzra1n_sb.dylib"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:src]) return NO;
+
+    NSString *dst = @"/usr/lib/libyigitzra1n_sb.dylib";
+    NSString *srcSha = sha256_file_hex(src);
+    if (!srcSha.length) return NO;
+    NSString *dstSha = [fm fileExistsAtPath:dst] ? sha256_file_hex(dst) : nil;
+    if (dstSha && [dstSha isEqualToString:srcSha]) return NO;
+
+    ensure_rootfs_rw();
+    NSString *tmp = [dst stringByAppendingString:@".ygnew"];
+    [fm removeItemAtPath:tmp error:nil];
+    if (![fm copyItemAtPath:src toPath:tmp error:nil]) {
+        return NO;
+    }
+    chown(tmp.UTF8String, 0, 0);
+    chmod(tmp.UTF8String, 0755);
+    if (rename(tmp.UTF8String, dst.UTF8String) != 0) {
+        [fm removeItemAtPath:tmp error:nil];
+        return NO;
+    }
+
+    NSDictionary *info = read_plist_dict([baseDir stringByAppendingPathComponent:@"Info.plist"]);
+    NSString *appVer = [info[@"CFBundleShortVersionString"] isKindOfClass:[NSString class]]
+        ? info[@"CFBundleShortVersionString"]
+        : @"";
+    if (appVer.length > 0) {
+        NSString *patchId = is_a10_ios18_host() ? @"a10_sb_tweak" : @"sb_tweak";
+        save_installed_patches_updates(@{ patchId: appVer }, appVer);
+    }
+    return YES;
 }
 
 static BOOL apply_tweaks_dict(NSDictionary *cfg, BOOL saveState, NSString **errOut) {
@@ -1550,6 +1591,7 @@ static BOOL apply_tweaks_dict(NSDictionary *cfg, BOOL saveState, NSString **errO
     }
 
     if (saveState) {
+        sync_embedded_sb_dylib_if_needed(@"/Applications/yigitzra1n.app");
         if (!save_tweaks(cfg)) {
             if (errOut) *errOut = @"Cannot save tweaks";
             return NO;
@@ -1585,9 +1627,19 @@ static int cmd_boot_reapply(void) {
         return 0;
     }
 
-    NSDictionary *mg = read_plist_dict(@MG_PLIST_PATH) ?: @{};
-    NSDictionary *ce = mg[@"CacheExtra"] ?: @{};
-    NSDictionary *art = ce[@"oPeik/9e8lQWMszEjbPzng"] ?: @{};
+    NSDictionary *mg = nil;
+    NSDictionary *ce = nil;
+    for (int attempt = 0; attempt < 4; attempt++) {
+        mg = read_plist_dict(@MG_PLIST_PATH);
+        ce = [mg[@"CacheExtra"] isKindOfClass:[NSDictionary class]] ? mg[@"CacheExtra"] : nil;
+        if (ce.count > 0) break;
+        usleep(750000);
+    }
+    if (ce.count == 0) {
+        print_json(@{@"ok": @YES, @"reapplied": @NO, @"reason": @"mg_unavailable"});
+        return 0;
+    }
+    NSDictionary *art = [ce[@"oPeik/9e8lQWMszEjbPzng"] isKindOfClass:[NSDictionary class]] ? ce[@"oPeik/9e8lQWMszEjbPzng"] : @{};
 
     NSInteger wantDi = [cfg[@"dynamic_island_subtype"] integerValue];
     if (!is_di_subtype(wantDi)) wantDi = 0;
@@ -1617,6 +1669,14 @@ static int cmd_boot_reapply(void) {
         return 0;
     }
 
+    FILE *bfp = fopen("/tmp/yigitzra1n_boot_reapply.log", "a");
+    if (bfp) {
+        fprintf(bfp, "reapply di=%ld/%ld aod=%d/%d ttw=%d/%d sm=%d/%d ipad=%d/%d chg=%d/%d chime=%d/%d act=%d/%d bls=%d\n",
+                (long)curDi, (long)wantDi, curAod, wantAod, curTtw, wantTtw, curSm, wantSm,
+                curIpad, wantIpad, curCharge, wantCharge, curChime, wantChime, curAction, wantAction, blsOk);
+        fclose(bfp);
+    }
+
     NSString *err = nil;
     if (!apply_tweaks_dict(cfg, NO, &err)) {
         print_json(@{@"ok": @NO, @"error": err ?: @"Boot reapply failed"});
@@ -1633,12 +1693,10 @@ static int cmd_boot_reapply(void) {
         }
     } else {
         NSString *ka = resolve_tool_path(@"killall");
-        if (ka) run_tool(ka, @[@"-9", @"cfprefsd"]);
-        NSString *sbr = resolve_tool_path(@"sbreload");
-        if (sbr) {
-            run_tool(sbr, @[]);
-        } else if (ka) {
-            run_tool(ka, @[@"-9", @"SpringBoard"]);
+        if (ka) {
+            run_tool(ka, @[@"-9", @"cfprefsd", @"backboardd", @"SpringBoard"]);
+        } else {
+            native_kill_by_name(@[@"cfprefsd", @"backboardd", @"SpringBoard"], SIGKILL);
         }
     }
     print_json(@{@"ok": @YES, @"reapplied": @YES});
@@ -2721,16 +2779,10 @@ static int cmd_respring(BOOL withBackboard) {
         return 0;
     }
     NSString *ka = resolve_tool_path(@"killall");
-    NSString *sbr = resolve_tool_path(@"sbreload");
     int rc = -1;
     if (withBackboard) {
         if (ka) rc = run_tool(ka, @[@"-9", @"cfprefsd", @"backboardd", @"SpringBoard"]);
         else rc = (native_kill_by_name(@[@"cfprefsd", @"backboardd", @"SpringBoard"], SIGKILL) > 0) ? 0 : -1;
-    } else if (sbr) {
-        native_kill_by_name(@[@"sbreload"], SIGKILL);
-        rc = run_tool(sbr, @[]);
-        if (rc != 0 && ka) rc = run_tool(ka, @[@"-9", @"cfprefsd", @"SpringBoard"]);
-        if (rc != 0) rc = (native_kill_by_name(@[@"cfprefsd", @"SpringBoard"], SIGKILL) > 0) ? 0 : -1;
     } else if (ka) {
         rc = run_tool(ka, @[@"-9", @"cfprefsd", @"SpringBoard"]);
     } else {
@@ -2810,10 +2862,11 @@ static int cmd_self_update(NSString *zipPath, NSString *expectedSha, BOOL autoRe
     if ([zipPath hasPrefix:@"/tmp/yg_app_update_"]) {
         [fm removeItemAtPath:zipPath error:nil];
     }
+    BOOL sbSynced = sync_embedded_sb_dylib_if_needed(dstApp);
     if (!is_a10_ios18_host() && access("/var/jb/usr/bin/uicache", X_OK) == 0) {
         run_tool(@"/var/jb/usr/bin/uicache", @[@"-p", dstApp]);
     }
-    print_json(@{@"ok": @YES});
+    print_json(@{@"ok": @YES, @"sb_dylib_synced": @(sbSynced)});
     fflush(stdout);
     if (autoRelaunch) {
         spawn_detached_relaunch_app();
@@ -3315,6 +3368,37 @@ static BOOL patch_a10_audiomxd_binary(NSString **errOut) {
         return NO;
     }
     run_killall_names(@[@"audiomxd"]);
+    return YES;
+}
+
+static BOOL patch_posterboard_alpha(NSString **errOut) {
+    NSString *pbBin = @"/Applications/PosterBoard.app/PosterBoard";
+    NSString *pbBak = @"/usr/local/share/backups/PosterBoard.orig";
+    if (![[NSFileManager defaultManager] fileExistsAtPath:pbBin]) {
+        if (errOut) *errOut = @"PosterBoard binary not found";
+        return NO;
+    }
+    run_killall_names(@[@"PosterBoard", @"CollectionsPoster"]);
+    NSString *pErr = nil;
+    if (!inject_weak_dylib_and_adhoc_sign(pbBin, @"/usr/lib/libn71m_posterfix.dylib", @"com.apple.PosterBoard", pbBak, &pErr)) {
+        if (errOut) *errOut = pErr ?: @"Failed patching PosterBoard";
+        return NO;
+    }
+    NSString *container = find_posterboard_container();
+    if (container.length > 0) {
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSDirectoryEnumerator *en = [fm enumeratorAtPath:container];
+        NSString *rel = nil;
+        while ((rel = [en nextObject])) {
+            NSString *fn = [rel lastPathComponent];
+            if ([fn hasSuffix:@".atx"] &&
+                ([fn containsString:@"FLOATING_LAYER"] || [fn containsString:@"floatingLayerOnly"])) {
+                NSString *full = [container stringByAppendingPathComponent:rel];
+                unlink(full.UTF8String);
+            }
+        }
+    }
+    run_killall_names(@[@"PosterBoard", @"CollectionsPoster", @"PhotosPosterProvider"]);
     return YES;
 }
 
@@ -5102,6 +5186,14 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 chmod("/private/var/jb/var/tmp", 01777);
                 if (access("/var/jb/usr/bin/dpkg", X_OK) == 0) {
                     run_tool(@"/var/jb/usr/bin/dpkg", @[@"--configure", @"-a"]);
+                }
+            } else if ([act isEqualToString:@"patch_posterboard_alpha"]) {
+                NSString *pbErr = nil;
+                if (!patch_posterboard_alpha(&pbErr)) {
+                    [fm removeItemAtPath:tmpDir error:nil];
+                    ensure_rootfs_ro();
+                    print_json(@{@"ok": @NO, @"error": pbErr ?: @"Failed patching PosterBoard"});
+                    return 1;
                 }
             } else if ([act isEqualToString:@"patch_mobile_notes"]) {
                 NSString *notesErr = nil;

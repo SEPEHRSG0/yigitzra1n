@@ -1,10 +1,10 @@
-# yigitzra1n v5.4.13
+# yigitzra1n v5.4.14
 
 **iOS 16.7.16 for iPhone 6s and iOS 18.7.12 for iPhone 7 Plus & iPhone 7 — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
 > **Website, Install Guide & Forum:** [yigitzra1n.com](https://yigitzra1n.com) — for step-by-step guidance, community forum, and more about the project.
 >
-> [English](#whats-new-in-v5413) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v5414) · [Türkçe](#türkçe)
 
 <img src="docs/devices.jpg" alt="iPhone 6s running iOS 16.7.16 and iPhone 7 Plus running iOS 18.7.12 with yigitzra1n" width="480" />
 
@@ -15,11 +15,11 @@ Hi, I'm Yiğit Ocak. I built yigitzra1n to install and tethered-boot newer iOS r
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
-## What's new in v5.4.13
+## What's new in v5.4.14
 
-- **Fixed Home + Power screenshots with `X Gestures` enabled (`sb_tweak` & `a10_sb_tweak` v5.4.13):** With `X Gestures` active (`BSPlatform.homeButtonType -> 2`), SpringBoard configured its screenshot `SBClickGestureRecognizer` for Power + Volume (`[104, 102, 103]`) instead of Power + Home (`[104, 101]`), breaking screenshots and triggering power actions instead. Added targeted hooks on `SBClickGestureRecognizer` (`setAllowedPressTypes:` / `addShortcutWithPressTypes:`) to remap screenshot capture back to Home + Power while leaving SOS and long-press lock button behavior untouched. Shipped for both iPhone 6s and iPhone 7 / 7 Plus via OTA (`sb_tweak` / `a10_sb_tweak`) and new builds.
-- **Added `yigitzra1n.com` Forum, My Data & Install Guide integration (Desktop GUI & iOS `yigitzra1n.app`):** Added a dedicated **Forum** tab (with short overview, live account status, direct in-app account creation without email, and signed one-click portal login via `/v1/claim_link`), a **Guide ↗** sidebar button, and a `yigitzra1n.com ↗` link on Desktop, plus **Forum & My Data** and **Guide** controls in iOS `yigitzra1n.app` with secure Keychain / `0600` device token storage.
-- **Masked Support ID by default (Desktop GUI & iOS `yigitzra1n.app`):** Support IDs are now hidden (`••••••••`) by default across the sidebar, Messages, and Forum views, with an eye toggle to reveal or hide them while `Copy` always copies the real ID.
+- **Fixed iPhone 6s Lock Screen 3D / Collections wallpaper solid-black bug (`posterboard_alpha_fix` v1.0 & `libn71m_posterfix.dylib`):** On iOS 16.7.16, `PaperBoardUI`'s `-[PBUIImageEncoder saveUIImage:error:]` unconditionally called `[BSCGImageFromIOSurfaceBuilder setOpaque:YES]` when encoding 8-bit `BGRA` `IOSurface` snapshots (sRGB displays like iPhone 6s, unlike wide-color P3 `RGhA` devices). That stripped the alpha channel from `floatingLayerOnly` snapshots (`kCGImageAlphaNoneSkipLast`), turning the Lock Screen Switcher ("Collections") card into solid black behind the floating layer and hiding both the background wallpaper and clock. I added `libn71m_posterfix.dylib` (weak-injected into `/Applications/PosterBoard.app/PosterBoard`) to preserve transparency (`setOpaque:NO`) on floating-layer snapshots, cleared stale cached floating `.atx` files, verified alpha restoration live on iPhone 6s, and embedded the fix into new RootFS builds, `yigitzra1n patch`, and on-device OTA updates.
+- **Auto-synced `libyigitzra1n_sb.dylib` with `yigitzra1n.app` updates (iPhone 6s & iPhone 7 / 7 Plus):** Bundled the signed `libyigitzra1n_sb.dylib` directly inside `yigitzra1n-app.zip` and updated `yigitzra1n-helper` to automatically sync `/usr/lib/libyigitzra1n_sb.dylib` during both in-app self-updates and `Apply & Respring`, so enabling **X Gestures** or SpringBoard tweaks works immediately after updating the app without needing a separate manual `sb_tweak` OTA install.
+- **Eliminated double SpringBoard restarts after respring & first-boot reapply (`yigitzra1n-helper`):** Replaced Procursus `sbreload` (which caused two consecutive SpringBoard respawns ~9 s apart on iOS 16) with direct single-pass `cfprefsd` + `SpringBoard` restart (`delta = 1` verified in `launchd.log`) and added a `MobileGestalt` readiness guard in `cmd_boot_reapply` to prevent spurious first-boot resprings.
 
 ## Supported devices
 
@@ -56,7 +56,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v5.4.6.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v5.4.14.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -135,6 +135,12 @@ Use this at your own risk and always back up your data first. Reach me via the i
 - **X (Twitter):** `@springboard_app`
 
 ## Previous releases
+
+### Earlier in v5.4.13
+
+- **Fixed Home + Power screenshots with `X Gestures` enabled (`sb_tweak` & `a10_sb_tweak` v5.4.13):** Remapped `SBClickGestureRecognizer` screenshot capture back to Home + Power (`[104, 101]`) when `X Gestures` is active while preserving SOS and long-press lock button behavior.
+- **Added `yigitzra1n.com` Forum, My Data & Install Guide integration (Desktop GUI & iOS `yigitzra1n.app`):** Added the **Forum** tab, in-app account creation and signed `/v1/claim_link` portal login, **Guide ↗** shortcut, and `yigitzra1n.com ↗` link.
+- **Masked Support ID by default (Desktop GUI & iOS `yigitzra1n.app`):** Hidden (`••••••••`) by default with an eye reveal toggle while `Copy` always copies the full ID.
 
 ### Earlier in v5.4.12
 
@@ -244,11 +250,11 @@ Selamlar, ben Yiğit Ocak. Apple'ın iOS 15'ten sonra desteğini kestiği cihazl
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
-## v5.4.13 ile neler yeni?
+## v5.4.14 ile neler yeni?
 
-- **`X Gestures` açıkken Home + Güç tuşuyla ekran görüntüsü alma düzeltildi (`sb_tweak` ve `a10_sb_tweak` v5.4.13):** `X Gestures` açıkken (`BSPlatform.homeButtonType -> 2`) SpringBoard ekran görüntüsü için `SBClickGestureRecognizer` tarafında Home + Güç (`[104, 101]`) yerine Güç + Ses (`[104, 102, 103]`) beklediği için ekran görüntüsü alınamıyor ve güç tuşu tetikleniyordu. Yalnız `SBClickGestureRecognizer` üzerindeki `setAllowedPressTypes:` ve `addShortcutWithPressTypes:` çağrılarını `[104, 101]` olarak yeniden eşledim (SOS ve uzun basma güç tuşu davranışına dokunmadan). Hem iPhone 6s hem iPhone 7 / 7 Plus için OTA (`sb_tweak` / `a10_sb_tweak`) ve yeni derlemelerle sunuluyor.
-- **`yigitzra1n.com` Forum, Verilerim ve Kurulum Rehberi entegrasyonu (Masaüstü GUI ve iOS `yigitzra1n.app`):** Masaüstü uygulamasının sol menüsüne **Forum** sekmesi (kısa tanıtım, canlı hesap durumu, uygulama içi e-postasız hesap oluşturma ve `/v1/claim_link` ile tek tık imzalı portal girişi) ile **Guide ↗** butonu, ana sayfa sağ üstüne `yigitzra1n.com ↗` bağlantısı eklendi; iOS `yigitzra1n.app` içine de **Forum & My Data** ve **Guide** kısayolları ile Keychain / `0600` cihaz token saklama akışı eklendi.
-- **Destek ID varsayılan olarak gizlendi (Masaüstü GUI ve iOS `yigitzra1n.app`):** Destek ID artık sol panel, Messages ve Forum ekranlarında varsayılan olarak `••••••••` şeklinde gizli geliyor; yanındaki göz simgesiyle açılıp kapanabiliyor, `Copy` düğmesi ise gizliyken de gerçek ID'yi kopyalamaya devam ediyor.
+- **iPhone 6s Kilit Ekranı 3D / KOLEKSİYONLAR duvar kağıdı siyah arka plan hatası düzeltildi (`posterboard_alpha_fix` v1.0 ve `libn71m_posterfix.dylib`):** iOS 16.7.16'daki `PaperBoardUI` `-[PBUIImageEncoder saveUIImage:error:]` metodu, sRGB 8-bit `BGRA` `IOSurface` yüzeylerini kaydederken (P3 wide-color `RGhA` cihazlardan farklı olarak) `BSCGImageFromIOSurfaceBuilder` üzerinde koşulsuz `[builder setOpaque:YES]` çağırıp `floatingLayerOnly` snapshot'ının şeffaflık kanalını siliyordu (`kCGImageAlphaNoneSkipLast`); bu yüzden Kilit Ekranı seçicisinde arka plan ve saat tamamen siyah altında kalıyordu. `/Applications/PosterBoard.app/PosterBoard` içine `--weak` enjekte edilen `libn71m_posterfix.dylib` ile floating-layer snapshot'larında `setOpaque:NO` korundu, eski önbellek temizlenip canlı iPhone 6s'te şeffaflığın geri geldiği doğrulandı ve yama yeni RootFS kurulumlarına, `yigitzra1n patch` komutuna ve cihaz içi OTA'ya eklendi.
+- **`yigitzra1n.app` güncellemelerinde `libyigitzra1n_sb.dylib` otomatik eşitleniyor (iPhone 6s ve iPhone 7 / 7 Plus):** İmzalı `libyigitzra1n_sb.dylib` dosyası doğrudan `yigitzra1n-app.zip` paketine gömüldü; `yigitzra1n-helper` artık hem uygulama güncellemesinde hem `Apply & Respring` sırasında `/usr/lib/libyigitzra1n_sb.dylib` dosyasını otomatik eşitleyip güncelliyor. Böylece uygulamayı güncelledikten sonra ayrıca manuel `sb_tweak` OTA kurmadan **X Gestures** ve diğer SpringBoard ayarları anında çalışıyor.
+- **Respring ve ilk açılışta çift SpringBoard yeniden başlatma sorunu giderildi (`yigitzra1n-helper`):** iOS 16'da ~9 saniye arayla iki kez SpringBoard yeniden başlatmasına yol açan Procursus `sbreload` çağrısı yerine tek geçişli `cfprefsd` + `SpringBoard` yeniden başlatmaya geçtim (`launchd.log` içinde tek spawn doğrulandı) ve `cmd_boot_reapply` içine ilk açılış yarışını önleyen `MobileGestalt` hazır olma kontrolü ekledim.
 
 ## Desteklenen cihazlar
 
@@ -285,7 +291,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v5.4.6.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v5.4.14.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash
@@ -364,6 +370,12 @@ Tüm sorumluluk sana ait; başlamadan önce mutlaka yedeğini al. Uygulamadaki *
 - **X (Twitter):** `@springboard_app`
 
 ## Önceki sürümler
+
+### v5.4.13 ile gelenler
+
+- **`X Gestures` açıkken Home + Güç tuşuyla ekran görüntüsü alma düzeltildi (`sb_tweak` ve `a10_sb_tweak` v5.4.13):** `SBClickGestureRecognizer` ekran görüntüsü tetikleyicisi `X Gestures` açıkken Home + Güç (`[104, 101]`) olarak yeniden eşlendi; SOS ve güç tuşu uzun basma davranışı korundu.
+- **`yigitzra1n.com` Forum, Verilerim ve Kurulum Rehberi entegrasyonu (Masaüstü GUI ve iOS `yigitzra1n.app`):** Masaüstüne **Forum** sekmesi, uygulama içi hesap oluşturma, `/v1/claim_link` imzalı portal girişi, **Guide ↗** ve `yigitzra1n.com ↗` bağlantısı eklendi; iOS uygulamasına **Forum & My Data** ve **Guide** eklendi.
+- **Destek ID varsayılan olarak gizlendi:** Sol panel, Messages ve Forum görünümlerinde `••••••••` şeklinde maskeli geliyor; göz simgesiyle açılıp kapanıyor.
 
 ### v5.4.12 ile gelenler
 

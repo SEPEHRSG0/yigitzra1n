@@ -291,7 +291,7 @@ def main() -> None:
             print("  [+] Applied ThermalMonitor throttling relief (backups in /usr/local/share/backups/)")
 
         print("[5/5] Reloading SpringBoard & verifying helper status...")
-        sh("nohup sh -c '[ -x /var/jb/usr/bin/sbreload ] && /var/jb/usr/bin/sbreload || killall -9 SpringBoard' >/dev/null 2>&1 &")
+        sh("nohup sh -c 'killall -9 cfprefsd SpringBoard 2>/dev/null || true' >/dev/null 2>&1 &")
         time.sleep(5)
         _, st_out, _ = sh("/Applications/yigitzra1n.app/yigitzra1n-helper status")
         try:

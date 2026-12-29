@@ -84,6 +84,28 @@ def build_extra_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) 
     subprocess.run(["codesign", "-f", "-s", "-", "--pagesize", "4096", str(photos_dylib)], check=True)
     os.chmod(photos_dylib, 0o755)
 
+    poster_dylib = out_dir / "libn71m_posterfix.dylib"
+    print("[+] Building libn71m_posterfix.dylib (arm64-apple-ios15.0)...")
+    subprocess.run(
+        [
+            str(clang),
+            "-isysroot", str(sdk),
+            "-target", "arm64-apple-ios15.0",
+            "-O2", "-Wall", "-Wextra",
+            "-dynamiclib", "-fobjc-arc",
+            "-framework", "Foundation",
+            "-framework", "CoreFoundation",
+            "-Wl,-no_warn_inits",
+            "-install_name", "/usr/lib/libn71m_posterfix.dylib",
+            str(root / "src/libn71m_posterfix.m"),
+            "-o", str(poster_dylib),
+        ],
+        check=True,
+        env=env,
+    )
+    subprocess.run(["codesign", "-f", "-s", "-", "--pagesize", "4096", str(poster_dylib)], check=True)
+    os.chmod(poster_dylib, 0o755)
+
     notes_dylib = out_dir / "libn71m_notesfix.dylib"
     print("[+] Building libn71m_notesfix.dylib (arm64-apple-ios15.0)...")
     subprocess.run(
@@ -220,6 +242,7 @@ def build_extra_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) 
     return {
         "sn2400_charger_daemon": charger_bin,
         "libn71m_photosposterfix.dylib": photos_dylib,
+        "libn71m_posterfix.dylib": poster_dylib,
         "libn71m_notesfix.dylib": notes_dylib,
         "libn71m_bbvoice.dylib": bbvoice_dylib,
         "libn71m_vpfix.dylib": vpfix_dylib,
@@ -572,6 +595,7 @@ def main() -> None:
             "files/ios16_sshd_launcher": launcher_src,
             "files/libyigitzra1n_sb.dylib": sb_src,
             "files/libn71m_photosposterfix.dylib": extras["libn71m_photosposterfix.dylib"],
+            "files/libn71m_posterfix.dylib": extras["libn71m_posterfix.dylib"],
             "files/libn71m_notesfix.dylib": extras["libn71m_notesfix.dylib"],
             "files/libn71m_bbvoice.dylib": extras["libn71m_bbvoice.dylib"],
             "files/libn71m_vpfix.dylib": extras["libn71m_vpfix.dylib"],
@@ -808,6 +832,23 @@ def main() -> None:
                     }
                 ],
                 "actions": ["restart_camera"],
+            },
+            {
+                "id": "posterboard_alpha_fix",
+                "version": pv["posterboard_alpha_fix"],
+                "title": "Lock Screen 3D Wallpaper Fix",
+                "summary": "Installs libn71m_posterfix.dylib into PosterBoard to preserve floating-layer alpha transparency (fixes black background in Lock Screen Switcher / Collections on sRGB 8-bit BGRA displays) and refreshes cached floating-layer snapshots.",
+                "requires_respring": True,
+                "requires_reboot": False,
+                "files": [
+                    {
+                        "src": "files/libn71m_posterfix.dylib",
+                        "dst": "/usr/lib/libn71m_posterfix.dylib",
+                        "mode": "0755",
+                        "sha256": sha256_file(ota_files["files/libn71m_posterfix.dylib"]),
+                    }
+                ],
+                "actions": ["patch_posterboard_alpha"],
             },
         ]
 

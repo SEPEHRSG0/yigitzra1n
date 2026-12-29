@@ -807,6 +807,7 @@ def main() -> int:
         ("libn71m_sirifix.dylib", "usr/lib/libn71m_sirifix.dylib"),
         ("libn71m_notesfix.dylib", "usr/lib/libn71m_notesfix.dylib"),
         ("libn71m_photosposterfix.dylib", "usr/lib/libn71m_photosposterfix.dylib"),
+        ("libn71m_posterfix.dylib", "usr/lib/libn71m_posterfix.dylib"),
         ("libn71m_bbvoice.dylib", "usr/lib/libn71m_bbvoice.dylib"),
         ("libn71m_vpfix.dylib", "usr/lib/libn71m_vpfix.dylib"),
     ):
@@ -858,6 +859,7 @@ def main() -> int:
         ("Applications/MobileNotes.app/MobileNotes", "MobileNotes.orig", "/usr/lib/libn71m_notesfix.dylib", "com.apple.mobilenotes", True),
         ("System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd", "corespeechd.orig", "/usr/lib/libn71m_sirifix.dylib", "com.apple.corespeechd", False),
         ("System/Library/PrivateFrameworks/PhotosUIPrivate.framework/PlugIns/PhotosPosterProvider.appex/PhotosPosterProvider", "PhotosPosterProvider.orig", "/usr/lib/libn71m_photosposterfix.dylib", "com.apple.PhotosUIPrivate.PhotosPosterProvider", True),
+        ("Applications/PosterBoard.app/PosterBoard", "PosterBoard.orig", "/usr/lib/libn71m_posterfix.dylib", "com.apple.PosterBoard", True),
         ("System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter", "CommCenter.orig", "/usr/lib/libn71m_bbvoice.dylib", "com.apple.commcenter", True),
         ("usr/sbin/mediaserverd", "mediaserverd.orig", "/usr/lib/libn71m_vpfix.dylib", "com.apple.mediaserverd", True),
     ]

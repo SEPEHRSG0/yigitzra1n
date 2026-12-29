@@ -247,29 +247,6 @@ def main() -> None:
             env=build_env,
         )
         os.chmod(app_bin, 0o755)
-        subprocess.run(["xattr", "-cr", str(stage_app)], check=False)
-        subprocess.run(
-            ["codesign", "-f", "-s", "-", "--pagesize", "4096", "--generate-entitlement-der", "--entitlements", str(ent_path), str(helper_bin)],
-            check=True,
-        )
-        subprocess.run(
-            ["codesign", "-f", "-s", "-", "--pagesize", "4096", "--generate-entitlement-der", "--entitlements", str(ent_path), str(stage_app)],
-            check=True,
-        )
-
-        if args.zip_out:
-            zp = Path(args.zip_out)
-            zp.parent.mkdir(parents=True, exist_ok=True)
-            with zipfile.ZipFile(zp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                for item in sorted(stage_app.rglob("*")):
-                    if item.is_file():
-                        rel = Path("yigitzra1n.app") / item.relative_to(stage_app)
-                        zf.write(item, str(rel))
-            print(f"[+] Packaged self-update archive: {zp} ({zp.stat().st_size} B)")
-
-        if app_dir.exists():
-            shutil.rmtree(app_dir)
-        shutil.copytree(stage_app, app_dir)
 
         print("[4/5] Building libyigitzra1n_sb.dylib (/usr/lib/libyigitzra1n_sb.dylib)...")
         sb_stage = Path(td) / "libyigitzra1n_sb.dylib"
@@ -296,6 +273,34 @@ def main() -> None:
         sb_dst = root / "build/bin/libyigitzra1n_sb.dylib"
         sb_dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(sb_stage, sb_dst)
+
+        embedded_sb = stage_app / "libyigitzra1n_sb.dylib"
+        shutil.copy2(sb_stage, embedded_sb)
+        os.chmod(embedded_sb, 0o755)
+
+        subprocess.run(["xattr", "-cr", str(stage_app)], check=False)
+        subprocess.run(
+            ["codesign", "-f", "-s", "-", "--pagesize", "4096", "--generate-entitlement-der", "--entitlements", str(ent_path), str(helper_bin)],
+            check=True,
+        )
+        subprocess.run(
+            ["codesign", "-f", "-s", "-", "--pagesize", "4096", "--generate-entitlement-der", "--entitlements", str(ent_path), str(stage_app)],
+            check=True,
+        )
+
+        if args.zip_out:
+            zp = Path(args.zip_out)
+            zp.parent.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(zp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for item in sorted(stage_app.rglob("*")):
+                    if item.is_file():
+                        rel = Path("yigitzra1n.app") / item.relative_to(stage_app)
+                        zf.write(item, str(rel))
+            print(f"[+] Packaged self-update archive: {zp} ({zp.stat().st_size} B)")
+
+        if app_dir.exists():
+            shutil.rmtree(app_dir)
+        shutil.copytree(stage_app, app_dir)
 
         print("[5/5] Rebuilding ios16_sshd_launcher (gmr daemon v7 with yigitzra1n-helper trust & boot-reapply)...")
         launcher_stage = Path(td) / "ios16_sshd_launcher"

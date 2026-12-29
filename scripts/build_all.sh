@@ -356,6 +356,19 @@ else
   run_logged "$LINENO" sign_ios_bin "$BIN_DIR/libn71m_photosposterfix.dylib"
 fi
 
+CURRENT_STEP="17b/20 libn71m_posterfix.dylib"
+if is_up_to_date "$BIN_DIR/libn71m_posterfix.dylib" "$ROOT_DIR/src/libn71m_posterfix.m"; then
+  echo "[17b/20] libn71m_posterfix.dylib up to date."
+else
+  echo "[17b/20] Building libn71m_posterfix.dylib (PosterBoard floating-layer alpha fix)..."
+  run_logged "$LINENO" "${CLANG[@]}" -dynamiclib -fobjc-arc -framework Foundation -framework CoreFoundation \
+    -Wl,-no_warn_inits \
+    -install_name /usr/lib/libn71m_posterfix.dylib \
+    "$ROOT_DIR/src/libn71m_posterfix.m" \
+    -o "$BIN_DIR/libn71m_posterfix.dylib"
+  run_logged "$LINENO" sign_ios_bin "$BIN_DIR/libn71m_posterfix.dylib"
+fi
+
 CURRENT_STEP="18/20 libn71m_bbvoice.dylib"
 if is_up_to_date "$BIN_DIR/libn71m_bbvoice.dylib" "$ROOT_DIR/src/libn71m_bbvoice.c"; then
   echo "[18/20] libn71m_bbvoice.dylib up to date."
@@ -438,7 +451,7 @@ print(f"[+] Fetched prebuilt yigitzra1n.app ({remote_tag}) -> {dst}")
 PY
 fi
 
-for f in sn2400_charger_daemon libn71m_avgestalt.dylib libn71m_tipsmodel.dylib libn71m_pridefix.dylib libn71m_sirifix.dylib libn71m_notesfix.dylib libn71m_photosposterfix.dylib libn71m_bbvoice.dylib libn71m_vpfix.dylib libyigitzra1n_sb.dylib sleepd_stub ios16_sshd_launcher ssh_rd_init rd_reset_apfs hw_init_probe.bin fast_dns.dylib yigitzra1n_givemeroot ygr_login_shim ygr_sudo_shim bbupdaterpatch_n71 dscpatch_n71; do
+for f in sn2400_charger_daemon libn71m_avgestalt.dylib libn71m_tipsmodel.dylib libn71m_pridefix.dylib libn71m_sirifix.dylib libn71m_notesfix.dylib libn71m_photosposterfix.dylib libn71m_posterfix.dylib libn71m_bbvoice.dylib libn71m_vpfix.dylib libyigitzra1n_sb.dylib sleepd_stub ios16_sshd_launcher ssh_rd_init rd_reset_apfs hw_init_probe.bin fast_dns.dylib yigitzra1n_givemeroot ygr_login_shim ygr_sudo_shim bbupdaterpatch_n71 dscpatch_n71; do
   if [[ -f "$BIN_DIR/$f" ]]; then
     ln -sf "bin/$f" "$BUILD_DIR/$f"
   fi

@@ -36,6 +36,11 @@ PHOTOS_POSTER_BAK = "/usr/local/share/backups/PhotosPosterProvider.orig"
 PHOTOS_POSTER_DYLIB = "/usr/lib/libn71m_photosposterfix.dylib"
 PHOTOS_POSTER_BID = "com.apple.PhotosUIPrivate.PhotosPosterProvider"
 
+POSTERBOARD_BIN = "/Applications/PosterBoard.app/PosterBoard"
+POSTERBOARD_BAK = "/usr/local/share/backups/PosterBoard.orig"
+POSTERBOARD_DYLIB = "/usr/lib/libn71m_posterfix.dylib"
+POSTERBOARD_BID = "com.apple.PosterBoard"
+
 COMMCENTER_BIN = "/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter"
 COMMCENTER_BAK = "/usr/local/share/backups/CommCenter.orig"
 BBVOICE_DYLIB = "/usr/lib/libn71m_bbvoice.dylib"
@@ -57,6 +62,7 @@ PATCH_VERSIONS: dict[str, str] = {
     "sshd_launcher": "7.5",
     "sileo_dpkg_krw0": "1.0",
     "photos_poster_fix": "1.0",
+    "posterboard_alpha_fix": "1.0",
     "notes_fix": "1.0",
     "adhoc_sign_fix": "1.0",
     "sn2400_charger": "12.0",
@@ -81,6 +87,7 @@ ADHOC_SIGN_TARGETS: tuple[tuple[str, str], ...] = (
     ("/Applications/MobileNotes.app/MobileNotes", "com.apple.mobilenotes"),
     ("/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd", "com.apple.corespeechd"),
     ("/System/Library/PrivateFrameworks/PhotosUIPrivate.framework/PlugIns/PhotosPosterProvider.appex/PhotosPosterProvider", "com.apple.PhotosUIPrivate.PhotosPosterProvider"),
+    ("/Applications/PosterBoard.app/PosterBoard", "com.apple.PosterBoard"),
     ("/System/Library/CoreServices/SpringBoard.app/SpringBoard", "com.apple.springboard"),
     ("/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter", "com.apple.commcenter"),
     ("/usr/sbin/mediaserverd", "com.apple.mediaserverd"),
@@ -868,7 +875,7 @@ def apply_adhoc_sign_fix_ssh(host: str, pw: str, opts: list[str], root_dir: Path
             "/var/mobile/Containers/Data/Application/*/Library/Application\\ Support/PRBPosterExtensionDataStore/59/GalleryCache/*.plist 2>/dev/null || true; "
             "killall -9 lsd pkd PosterBoard 2>/dev/null || true; "
             "sync; sleep 2; "
-            "sbreload 2>/dev/null || killall -9 SpringBoard 2>/dev/null || true",
+            "killall -9 cfprefsd SpringBoard 2>/dev/null || true",
             timeout=45,
         )
         return f"Re-signed {fixed}/{checked} binary(s) with CS_ADHOC & rebuilt LaunchServices/PosterBoard cache"
@@ -950,6 +957,90 @@ def apply_photos_poster_fix_ssh(
     if injected:
         return f"Installed {PHOTOS_POSTER_DYLIB} & weak-injected PhotosPosterProvider (backup at {PHOTOS_POSTER_BAK})"
     return f"Updated {PHOTOS_POSTER_DYLIB} (PhotosPosterProvider already weak-injected)"
+
+def is_posterboard_alpha_fix_installed_ssh(host: str, pw: str, opts: list[str]) -> bool:
+    r = ssh_run(
+        host,
+        pw,
+        opts,
+        f'[ -f "{POSTERBOARD_DYLIB}" ] && '
+        f'[ -f "{POSTERBOARD_BIN}" ] && '
+        f'grep -ao "libn71m_posterfix.dylib" "{POSTERBOARD_BIN}" 2>/dev/null | head -n 1 | grep -q "libn71m_posterfix.dylib"',
+        timeout=15,
+    )
+    return r.returncode == 0
+
+def apply_posterboard_alpha_fix_ssh(
+    host: str, pw: str, opts: list[str], root_dir: Path, dylib_path: Path
+) -> str:
+    if not dylib_path.is_file():
+        raise RuntimeError(f"Missing PosterBoard alpha fix dylib: {dylib_path}")
+    ssh_run(host, pw, opts, "mount -uw / 2>/dev/null || true; mkdir -p /usr/lib /usr/local/share/backups", timeout=20)
+    scp_put(host, pw, opts, dylib_path, f"{POSTERBOARD_DYLIB}.new")
+    r_lib = ssh_run(
+        host,
+        pw,
+        opts,
+        f'chmod 755 "{POSTERBOARD_DYLIB}.new" && '
+        f'chown 0:0 "{POSTERBOARD_DYLIB}.new" && '
+        f'mv -f "{POSTERBOARD_DYLIB}.new" "{POSTERBOARD_DYLIB}"',
+        timeout=20,
+    )
+    if r_lib.returncode != 0:
+        raise RuntimeError(f"Failed installing {POSTERBOARD_DYLIB}: {r_lib.stderr.strip()}")
+
+    r_has = ssh_run(host, pw, opts, f'[ -f "{POSTERBOARD_BIN}" ]', timeout=15)
+    if r_has.returncode != 0:
+        return "Installed libn71m_posterfix.dylib (PosterBoard binary not found on device)"
+
+    r_ref = ssh_run(
+        host,
+        pw,
+        opts,
+        f'grep -ao "libn71m_posterfix.dylib" "{POSTERBOARD_BIN}" 2>/dev/null | head -n 1',
+        timeout=15,
+    )
+    injected = False
+    if "libn71m_posterfix.dylib" not in r_ref.stdout:
+        ssh_run(
+            host,
+            pw,
+            opts,
+            f'[ -f "{POSTERBOARD_BAK}" ] || cp -p "{POSTERBOARD_BIN}" "{POSTERBOARD_BAK}"',
+            timeout=20,
+        )
+        with tempfile.TemporaryDirectory(prefix="yg_pb_") as td_s:
+            td = Path(td_s)
+            bin_in = td / "PosterBoard"
+            bin_out = td / "PosterBoard.patched"
+            scp_get(host, pw, opts, POSTERBOARD_BIN, bin_in)
+            inject_dylib(str(bin_in), POSTERBOARD_DYLIB, str(bin_out), weak=True)
+            _sign_injected_macho(root_dir, bin_in, bin_out, POSTERBOARD_BID, td)
+            scp_put(host, pw, opts, bin_out, f"{POSTERBOARD_BIN}.new")
+        r_mv = ssh_run(
+            host,
+            pw,
+            opts,
+            f'chmod 755 "{POSTERBOARD_BIN}.new" && '
+            f'chown 0:0 "{POSTERBOARD_BIN}.new" && '
+            f'mv -f "{POSTERBOARD_BIN}.new" "{POSTERBOARD_BIN}"',
+            timeout=20,
+        )
+        if r_mv.returncode != 0:
+            raise RuntimeError(f"Failed replacing PosterBoard: {r_mv.stderr.strip()}")
+        injected = True
+
+    ssh_run(
+        host,
+        pw,
+        opts,
+        'find /var/mobile/Containers/Data/Application \\( -name "*FLOATING_LAYER*.atx" -o -name "*floatingLayerOnly*.atx" \\) -delete 2>/dev/null || true; '
+        'killall -9 PosterBoard CollectionsPoster PhotosPosterProvider 2>/dev/null || true; sync',
+        timeout=25,
+    )
+    if injected:
+        return f"Installed {POSTERBOARD_DYLIB} & weak-injected PosterBoard (backup at {POSTERBOARD_BAK})"
+    return f"Updated {POSTERBOARD_DYLIB} & refreshed floating-layer snapshots (PosterBoard already weak-injected)"
 
 NOTES_DYLIB = "/usr/lib/libn71m_notesfix.dylib"
 NOTES_BID = "com.apple.mobilenotes"
@@ -1390,6 +1481,23 @@ def restore_photos_poster_fix_ssh(host: str, pw: str, opts: list[str]) -> bool:
     )
     return "RESTORED" in r.stdout
 
+def restore_posterboard_alpha_fix_ssh(host: str, pw: str, opts: list[str]) -> bool:
+    ssh_run(host, pw, opts, "mount -uw / 2>/dev/null || true", timeout=20)
+    r = ssh_run(
+        host,
+        pw,
+        opts,
+        f'if [ -f "{POSTERBOARD_BAK}" ]; then '
+        f'cp -p "{POSTERBOARD_BAK}" "{POSTERBOARD_BIN}.rest" && '
+        f'chmod 755 "{POSTERBOARD_BIN}.rest" && chown 0:0 "{POSTERBOARD_BIN}.rest" && '
+        f'mv -f "{POSTERBOARD_BIN}.rest" "{POSTERBOARD_BIN}" && '
+        f'rm -f "{POSTERBOARD_DYLIB}" && '
+        f'killall -9 PosterBoard CollectionsPoster 2>/dev/null || true; '
+        f'sync; echo RESTORED; fi',
+        timeout=25,
+    )
+    return "RESTORED" in r.stdout
+
 def _find_16716_ipsws(root_dir: Path, ipsw_dir_arg: str = "") -> tuple[Path | None, Path | None]:
     search_dirs: list[Path] = []
     if ipsw_dir_arg:
@@ -1512,6 +1620,7 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
     backup_root = root_dir / "build/backups"
     launcher_path = Path(args.launcher) if args.launcher else (root_dir / "build/bin/ios16_sshd_launcher")
     photos_dylib_path = Path(args.photos_dylib) if args.photos_dylib else (root_dir / "build/bin/libn71m_photosposterfix.dylib")
+    poster_dylib_path = root_dir / "build/bin/libn71m_posterfix.dylib"
     notes_dylib_path = Path(args.notes_dylib) if args.notes_dylib else (root_dir / "build/bin/libn71m_notesfix.dylib")
     bbvoice_dylib_path = Path(args.bbvoice_dylib) if args.bbvoice_dylib else (root_dir / "build/bin/libn71m_bbvoice.dylib")
     vpfix_dylib_path = Path(args.vpfix_dylib) if args.vpfix_dylib else (root_dir / "build/bin/libn71m_vpfix.dylib")
@@ -1526,10 +1635,12 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
                 print("  [+] Restored original ThermalMonitor plists.")
             if restore_photos_poster_fix_ssh(host, pw, opts):
                 print("  [+] Restored original PhotosPosterProvider binary.")
+            if restore_posterboard_alpha_fix_ssh(host, pw, opts):
+                print("  [+] Restored original PosterBoard binary.")
             manifest, exists = read_patch_manifest_ssh(host, pw, opts)
             if exists:
                 patches = manifest.get("patches", {})
-                for k in ("pmu_kernel_dt", "thermal_relief", "photos_poster_fix"):
+                for k in ("pmu_kernel_dt", "thermal_relief", "photos_poster_fix", "posterboard_alpha_fix"):
                     patches.pop(k, None)
                 manifest["patches"] = patches
                 write_patch_manifest_ssh(host, pw, opts, manifest, root_dir)
@@ -1552,6 +1663,8 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
 
         if not plan["photos_poster_fix"][0] and not is_photos_poster_fix_installed_ssh(host, pw, opts):
             plan["photos_poster_fix"] = (True, plan["photos_poster_fix"][1], PATCH_VERSIONS["photos_poster_fix"])
+        if not plan["posterboard_alpha_fix"][0] and not is_posterboard_alpha_fix_installed_ssh(host, pw, opts):
+            plan["posterboard_alpha_fix"] = (True, plan["posterboard_alpha_fix"][1], PATCH_VERSIONS["posterboard_alpha_fix"])
         if not plan["sshd_launcher"][0]:
             r_l = ssh_run(host, pw, opts, "[ -x /usr/local/libexec/ios16_sshd_launcher ]", timeout=15)
             if r_l.returncode != 0:
@@ -1741,6 +1854,14 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
             record_patch("photos_poster_fix")
         else:
             skipped_names.append("photos_poster_fix")
+
+        if plan["posterboard_alpha_fix"][0]:
+            pb_msg = apply_posterboard_alpha_fix_ssh(host, pw, opts, root_dir, poster_dylib_path)
+            print(f"  [+] posterboard_alpha_fix v{PATCH_VERSIONS['posterboard_alpha_fix']}: {pb_msg}")
+            applied_names.append("posterboard_alpha_fix")
+            record_patch("posterboard_alpha_fix")
+        else:
+            skipped_names.append("posterboard_alpha_fix")
 
         if plan["notes_fix"][0]:
             n_msg = apply_notes_fix_ssh(host, pw, opts, root_dir, notes_dylib_path)

@@ -3,6 +3,12 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+import sys
+
+# Make the repository's tools/ directory importable during unittest discovery.
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS_DIR = ROOT / "tools"
+sys.path.insert(0, str(TOOLS_DIR))
 
 from a9_ios18_audit import audit_ipsw, audit_manifest
 

@@ -223,30 +223,49 @@ def parse_macho64(data: bytes) -> dict[str, Any]:
 
 
 def _load_prelink_plist(blob: bytes) -> tuple[Any | None, str | None]:
-    """Decode the plist embedded in __PRELINK_INFO, allowing padding."""
+    """Decode XML or binary plist data embedded in __PRELINK_INFO."""
     candidates: list[tuple[bytes, str]] = []
-    xml_start = blob.find(b"<?xml")
-    plist_start = blob.find(b"<plist")
+
+    # Prelink metadata commonly stores a bare XML <dict>...</dict>, without
+    # the usual XML declaration and outer <plist> element.
+    stripped = blob.lstrip(b"\0 \t\r\n")
+    dict_start = stripped.find(b"<dict>")
+    if dict_start >= 0:
+        dict_end = stripped.rfind(b"</dict>")
+        if dict_end >= dict_start:
+            bare_dict = stripped[dict_start:dict_end + len(b"</dict>")]
+            wrapped = (
+                b'<?xml version="1.0" encoding="UTF-8"?>'
+                b'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+                b'"http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+                b'<plist version="1.0">' + bare_dict + b'</plist>'
+            )
+            candidates.append((wrapped, "xml-bare-dict"))
+
+    xml_start = stripped.find(b"<?xml")
+    plist_start = stripped.find(b"<plist")
     if xml_start >= 0:
-        end = blob.find(b"</plist>", xml_start)
-        if end >= 0:
-            candidates.append((blob[xml_start:end + len(b"</plist>")], "xml"))
+        end = stripped.rfind(b"</plist>")
+        if end >= xml_start:
+            candidates.append((stripped[xml_start:end + len(b"</plist>")], "xml"))
     elif plist_start >= 0:
-        end = blob.find(b"</plist>", plist_start)
-        if end >= 0:
-            candidates.append((blob[plist_start:end + len(b"</plist>")], "xml"))
+        end = stripped.rfind(b"</plist>")
+        if end >= plist_start:
+            candidates.append((stripped[plist_start:end + len(b"</plist>")], "xml"))
+
     binary_start = blob.find(b"bplist00")
     if binary_start >= 0:
         candidates.append((blob[binary_start:].rstrip(b"\0"), "binary"))
+
     if not candidates:
-        candidates.append((blob.rstrip(b"\0"), "unknown"))
+        candidates.append((stripped.rstrip(b"\0"), "unknown"))
+
     for candidate, kind in candidates:
         try:
             return plistlib.loads(candidate), kind
         except Exception:
             continue
     return None, None
-
 
 def _walk_dicts(value: Any):
     if isinstance(value, dict):

@@ -77,34 +77,50 @@ def version_string(value: int) -> str:
 def parse_macho64(data: bytes) -> dict[str, Any]:
     """Parse a thin Mach-O or select the ARM64 slice from a FAT container."""
     fat_architectures: list[dict[str, Any]] = []
+    selected_slice: dict[str, Any] | None = None
+    container_format = "thin_macho64"
     fat_magic = data[:4] if len(data) >= 4 else b""
-    if fat_magic in (bytes.fromhex("cafebabe"), bytes.fromhex("bebafeca")):
-        endian = ">" if fat_magic == bytes.fromhex("cafebabe") else "<"
+    fat_formats = {
+        bytes.fromhex("cafebabe"): (">", False, "fat_macho"),
+        bytes.fromhex("bebafeca"): ("<", False, "fat_macho"),
+        bytes.fromhex("cafebabf"): (">", True, "fat_macho64"),
+        bytes.fromhex("bfbafeca"): ("<", True, "fat_macho64"),
+    }
+    if fat_magic in fat_formats:
+        endian, is_64, container_format = fat_formats[fat_magic]
         if len(data) < 8:
             raise ValueError("Fat Mach-O payload is shorter than its header")
         count = struct.unpack_from(endian + "I", data, 4)[0]
-        table_end = 8 + count * 20
+        entry_size = 32 if is_64 else 20
+        table_end = 8 + count * entry_size
         if count == 0 or table_end > len(data):
             raise ValueError(f"Invalid Fat Mach-O architecture table: count={count}")
         for index in range(count):
-            entry = 8 + index * 20
-            cpu, subtype, slice_offset, slice_size, align = struct.unpack_from(endian + "iiIII", data, entry)
+            entry = 8 + index * entry_size
+            if is_64:
+                cpu, subtype, slice_offset, slice_size, align, reserved_arch = struct.unpack_from(endian + "iiQQII", data, entry)
+            else:
+                cpu, subtype, slice_offset, slice_size, align = struct.unpack_from(endian + "iiIII", data, entry)
+                reserved_arch = None
             if slice_offset < table_end or slice_size < 32 or slice_offset + slice_size > len(data):
                 raise ValueError(f"Invalid Fat Mach-O slice #{index}")
             fat_architectures.append({
                 "index": index, "cputype": cpu,
                 "cputype_hex": f"0x{cpu & 0xffffffff:08x}",
                 "cpusubtype": subtype, "offset": slice_offset,
-                "size": slice_size, "align": align, "is_arm64": cpu == CPU_TYPE_ARM64,
+                "size": slice_size, "align": align, "reserved": reserved_arch,
+                "is_arm64": cpu == CPU_TYPE_ARM64,
             })
         arm64_slices = [item for item in fat_architectures if item["is_arm64"]]
         if not arm64_slices:
             raise ValueError("Fat Mach-O contains no ARM64 slice")
         selected = arm64_slices[0]
+        selected_slice = {
+            "index": selected["index"], "offset": selected["offset"],
+            "size": selected["size"], "cputype_hex": selected["cputype_hex"],
+            "cpusubtype": selected["cpusubtype"],
+        }
         data = data[selected["offset"]:selected["offset"] + selected["size"]]
-    elif fat_magic in (bytes.fromhex("cafebabf"), bytes.fromhex("bfbafeca")):
-        raise ValueError("FAT_MAGIC_64 detected; 64-bit FAT architecture table support is not yet implemented")
-
     if len(data) < 32:
         raise ValueError(f"Kernel payload too short for Mach-O 64 header: {len(data)} bytes")
     magic = struct.unpack_from("<I", data, 0)[0]
@@ -200,6 +216,8 @@ def parse_macho64(data: bytes) -> dict[str, Any]:
         "prelink_info_segment": prelink,
         "payload_size_bytes": len(data),
         "fat_architectures": fat_architectures,
+        "container_format": container_format,
+        "selected_slice": selected_slice,
     }
 
 

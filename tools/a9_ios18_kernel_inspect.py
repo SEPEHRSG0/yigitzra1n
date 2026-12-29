@@ -233,7 +233,7 @@ def _load_prelink_plist(blob: bytes) -> tuple[Any | None, str | None]:
     import xml.etree.ElementTree as ET
 
     candidates: list[tuple[bytes, str]] = []
-    stripped = blob.lstrip(b"\\0 \\t\\r\\n")
+    stripped = blob.lstrip(b"\0 \t\r\n")
 
     # Apple's prelink section is commonly a bare <dict>, not a <plist>.
     dict_start = stripped.find(b"<dict>")
@@ -263,7 +263,7 @@ def _load_prelink_plist(blob: bytes) -> tuple[Any | None, str | None]:
 
     binary_start = blob.find(b"bplist00")
     if binary_start >= 0:
-        candidates.append((blob[binary_start:].rstrip(b"\\0"), "binary"))
+        candidates.append((blob[binary_start:].rstrip(b"\0"), "binary"))
 
     for candidate, kind in candidates:
         if kind != "apple-xml-idref":

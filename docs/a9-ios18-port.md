@@ -118,3 +118,28 @@ Consequently:
 - The iPhone 6s 15.8.8 inventory is only a hardware/boot baseline. The existing custom A9 iOS 16 pipeline additionally uses iPad 5 16.7.16 assets; neither that pipeline nor the A10 iOS 18 pipeline is an A9 iOS 18 port.
 
 No A9 iOS 18 kernel, SEP, DeviceTree, baseband integration, installer, or boot bundle has been built or validated as a result of this inventory.
+
+
+## Verified A9 iOS 16 source relationship and cross-board inventories (2026-12-30)
+
+The additional supplied read-only reports establish two comparisons:
+
+1. Native iPhone 6s N71AP (15.8.8 / 19H422 / CPID 0x8000 / BDID 0x04) versus iPad 5 J71SAP (16.7.16 / 20H392 / CPID 0x8000 / BDID 0x10). Both are A9-family identities, but they are different boards and different device classes. The selected components differ in SHA-256 and size: KernelCache 20,844,035 vs 21,839,256 bytes; DeviceTree 25,946 vs 23,664 bytes; SEP 3,215,614 vs 3,408,126 bytes; LLB 255,679 vs 255,556 bytes; iBEC 451,695 vs 467,668 bytes; iBSS 255,679 vs 255,556 bytes. The N71 identity contains BasebandFirmware; the selected J71SAP identity does not. A shared CPID alone does not make the firmware components interchangeable.
+
+2. iPad 5 J71SAP (16.7.16 / 20H392 / CPID 0x8000 / BDID 0x10) versus iPad 7 J171AP (18.7.12 / 22H390 / CPID 0x8010 / BDID 0x1c). This is an A9-to-A10 comparison. KernelCache is 21,839,256 vs 17,218,386 bytes; DeviceTree 23,664 vs 33,890 bytes; SEP 3,408,126 vs 1,432,670 bytes; LLB 255,556 vs 580,320 bytes; iBEC 467,668 vs 580,320 bytes; iBSS 255,556 vs 580,320 bytes. All compared hashes differ. Neither selected Wi-Fi iPad identity contains BasebandFirmware.
+
+These comparisons are inventories, not compatibility verdicts. In particular, different hashes do not themselves prove that a port is impossible, and matching CPIDs do not prove that firmware is interchangeable.
+
+### What the existing A9 iOS 16 pipeline actually does
+
+Source review of the current branch's `scripts/03_build_kernel.py` and `scripts/04_build_dtree.py` shows why the iPad 5 IPSW is a donor input rather than a drop-in replacement:
+
+- The kernel builder reads the N71/N66 15.8.8 kernelcache and the iPad 5 `kernelcache.release.ipad6f` (20H392). It applies a long list of build-specific byte-offset patches to the 20H392 kernel, then performs several in-place kext relinks using the 15.8.8 kernel as the reference, followed by additional A9 patches and repacking.
+- The DeviceTree builder starts from the native iPhone 6s 15.8.8 DeviceTree (N71/N66 board), merges selected properties from the iPad 5 J71S/J71T DeviceTree, and applies explicit N71/N66 board, display, PMU, multitouch, baseband, and NVRAM adjustments. It does not simply flash the J71 DeviceTree onto N71.
+- Both flows are specifically written for the 15.8.8-to-20H392 transition. Their offsets, symbol maps, kext relinks, device-tree paths, and assumptions are not validated for iOS 18 / 22H390.
+
+Therefore the iOS 16 A9 process is useful as a methodological reference (native iPhone hardware baseline plus a same-generation donor and explicit patches), but its existing patch offsets and relink maps must not be reused on the A10 iOS 18 kernel. A separate N71/22H390 kernel analysis and new symbol/offset bindings are required; the J171 A10 kernel and SEP are not A9-ready inputs.
+
+### Current safe next step
+
+Continue with static source and binary-format analysis only: enumerate the exact iOS 18 kernel/DeviceTree/SEP inputs, compare architecture and load metadata, and identify whether there is an A9-compatible iOS 18 kernel base. Do not run the existing `03_build_kernel.py` or `04_build_dtree.py` with the iPad 7 IPSW substituted for their iPad 5 arguments, and do not run restore/DFU/flash commands. No N71 iOS 18 kernel, SEP, baseband integration, installer, or boot bundle has been built or boot-tested.

@@ -47,3 +47,22 @@ A future implementation can be called Touch ID support only after:
 - the enrolled fingerprint unlocks the phone and authorizes a protected operation;
 - existing passcode, Keychain, Apple Pay-related security boundaries and normal boot behavior are not bypassed or weakened; and
 - rollback to the known-good build is documented and tested.
+
+
+## New read-only firmware comparison tool
+
+The branch now includes `scripts/audit_biometric_kexts.py`. It reads the stock 4.7-inch iPhone 6s iOS 15.8.8 IPSW and the iPad 5 iOS 16.7.16 donor IPSW, then reports:
+- the prelinked Mesa / biometric / SEP-related kext bundle identifiers, versions, executable metadata and OSBundleLibraries dependencies;
+- kernel string indicators for the AppleMesa, AppleBiometricSensor and SEP transport path;
+- SHA-256 hashes and container sizes for the native iPhone 6s N71AP/N71mAP SEP files and donor iPad 5 J72S/J72T SEP files.
+
+Run it from the repository root in the project's Python environment:
+
+```bash
+python3 scripts/audit_biometric_kexts.py \
+  --ipsw-1588 "ipsw/<stock-4.7-inch-iPhone-6s-15.8.8.ipsw>" \
+  --ipsw-ipad5 "ipsw/<iPad-5-16.7.16.ipsw>" \
+  --out build/touchid-biometric-audit.json
+```
+
+Replace the two example paths with the actual filenames in your `ipsw/` folder. This tool is read-only and does not connect to or alter the iPhone. The report is an evidence-gathering step, not an activation patch; the next implementation decision depends on the driver/dependency and SEP provenance it reports.

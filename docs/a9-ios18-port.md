@@ -68,3 +68,11 @@ N71 identity may still be useful for research, but this check does not establish
 that donor kernel/SEP/baseband components can be ported to A9. Do not expose an
 N71 iOS 18 install target until the A9-specific components and a real-device
 boot test have been completed.
+
+
+## Verification performed in the development workspace
+
+- `python3 -m py_compile tools/a9_ios18_audit.py tests/test_a9_ios18_audit.py` — passed.
+- `python3 -m unittest discover -s tests -v` — 5 tests passed.
+- The tests use synthetic BuildManifest fixtures. No production iOS 18 IPSW was available for a real firmware-manifest audit.
+- No kernel, SEP, baseband, DeviceTree, installer image, or boot bundle was built for N71. No phone was flashed or boot-tested.

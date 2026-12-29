@@ -223,48 +223,100 @@ def parse_macho64(data: bytes) -> dict[str, Any]:
 
 
 def _load_prelink_plist(blob: bytes) -> tuple[Any | None, str | None]:
-    """Decode XML or binary plist data embedded in __PRELINK_INFO."""
-    candidates: list[tuple[bytes, str]] = []
+    """Decode standard and Apple's extended XML/binary plist data.
 
-    # Prelink metadata commonly stores a bare XML <dict>...</dict>, without
-    # the usual XML declaration and outer <plist> element.
-    stripped = blob.lstrip(b"\0 \t\r\n")
+    Apple may emit XML plist nodes with ID/IDREF attributes and hexadecimal
+    integers in __PRELINK_INFO. Resolve references before handing the document
+    to plistlib, which only understands the standard plist XML vocabulary.
+    """
+    import re
+    import xml.etree.ElementTree as ET
+
+    candidates: list[tuple[bytes, str]] = []
+    stripped = blob.lstrip(b"\\0 \\t\\r\\n")
+
+    # Apple's prelink section is commonly a bare <dict>, not a <plist>.
     dict_start = stripped.find(b"<dict>")
     if dict_start >= 0:
         dict_end = stripped.rfind(b"</dict>")
         if dict_end >= dict_start:
             bare_dict = stripped[dict_start:dict_end + len(b"</dict>")]
-            wrapped = (
-                b'<?xml version="1.0" encoding="UTF-8"?>'
-                b'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
-                b'"http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
-                b'<plist version="1.0">' + bare_dict + b'</plist>'
-            )
-            candidates.append((wrapped, "xml-bare-dict"))
+            candidates.append((
+                b"<plist version='1.0'>" + bare_dict + b"</plist>",
+                "apple-xml-idref",
+            ))
 
     xml_start = stripped.find(b"<?xml")
     plist_start = stripped.find(b"<plist")
     if xml_start >= 0:
-        end = stripped.rfind(b"</plist>")
-        if end >= xml_start:
-            candidates.append((stripped[xml_start:end + len(b"</plist>")], "xml"))
+        xml_end = stripped.rfind(b"</plist>")
+        if xml_end >= xml_start:
+            candidates.append((
+                stripped[xml_start:xml_end + len(b"</plist>")], "xml"
+            ))
     elif plist_start >= 0:
-        end = stripped.rfind(b"</plist>")
-        if end >= plist_start:
-            candidates.append((stripped[plist_start:end + len(b"</plist>")], "xml"))
+        xml_end = stripped.rfind(b"</plist>")
+        if xml_end >= plist_start:
+            candidates.append((
+                stripped[plist_start:xml_end + len(b"</plist>")], "xml"
+            ))
 
     binary_start = blob.find(b"bplist00")
     if binary_start >= 0:
-        candidates.append((blob[binary_start:].rstrip(b"\0"), "binary"))
-
-    if not candidates:
-        candidates.append((stripped.rstrip(b"\0"), "unknown"))
+        candidates.append((blob[binary_start:].rstrip(b"\\0"), "binary"))
 
     for candidate, kind in candidates:
+        if kind != "apple-xml-idref":
+            try:
+                return plistlib.loads(candidate), kind
+            except Exception:
+                continue
+
         try:
-            return plistlib.loads(candidate), kind
+            root = ET.fromstring(candidate)
+            id_map: dict[str, ET.Element] = {}
+            for element in root.iter():
+                element_id = element.attrib.get("ID")
+                if element_id is not None:
+                    if element_id in id_map:
+                        raise ValueError(f"duplicate Apple plist ID {element_id!r}")
+                    id_map[element_id] = element
+
+            # Resolve references recursively, including forward and chained
+            # references. Keep the source tree immutable and reject cycles.
+            def clone_resolved(
+                element: ET.Element, resolving: frozenset[str] = frozenset()
+            ) -> ET.Element:
+                ref = element.attrib.get("IDREF")
+                if ref is not None:
+                    if ref in resolving:
+                        raise ValueError(f"cyclic Apple plist IDREF {ref!r}")
+                    target = id_map.get(ref)
+                    if target is None:
+                        raise ValueError(f"unresolved Apple plist IDREF {ref!r}")
+                    return clone_resolved(target, resolving | {ref})
+
+                clone = ET.Element(element.tag)
+                clone.text = element.text
+                clone.tail = element.tail
+                for child in list(element):
+                    clone.append(clone_resolved(child, resolving))
+                return clone
+
+            normalized_root = clone_resolved(root)
+
+            # plistlib requires decimal integer text, not Apple's 0x... form.
+            for element in normalized_root.iter("integer"):
+                if element.text:
+                    value = element.text.strip()
+                    if re.fullmatch(r"0[xX][0-9a-fA-F]+", value):
+                        element.text = str(int(value, 16))
+
+            normalized = ET.tostring(normalized_root, encoding="utf-8")
+            return plistlib.loads(normalized), "apple-xml-idref"
         except Exception:
             continue
+
     return None, None
 
 def _walk_dicts(value: Any):

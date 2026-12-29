@@ -221,6 +221,98 @@ def parse_macho64(data: bytes) -> dict[str, Any]:
     }
 
 
+
+def _load_prelink_plist(blob: bytes) -> tuple[Any | None, str | None]:
+    """Decode the plist embedded in __PRELINK_INFO, allowing padding."""
+    candidates: list[tuple[bytes, str]] = []
+    xml_start = blob.find(b"<?xml")
+    plist_start = blob.find(b"<plist")
+    if xml_start >= 0:
+        end = blob.find(b"</plist>", xml_start)
+        if end >= 0:
+            candidates.append((blob[xml_start:end + len(b"</plist>")], "xml"))
+    elif plist_start >= 0:
+        end = blob.find(b"</plist>", plist_start)
+        if end >= 0:
+            candidates.append((blob[plist_start:end + len(b"</plist>")], "xml"))
+    binary_start = blob.find(b"bplist00")
+    if binary_start >= 0:
+        candidates.append((blob[binary_start:].rstrip(b"\0"), "binary"))
+    if not candidates:
+        candidates.append((blob.rstrip(b"\0"), "unknown"))
+    for candidate, kind in candidates:
+        try:
+            return plistlib.loads(candidate), kind
+        except Exception:
+            continue
+    return None, None
+
+
+def _walk_dicts(value: Any):
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from _walk_dicts(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _walk_dicts(child)
+
+
+def summarize_prelink(payload: bytes, macho: dict[str, Any]) -> dict[str, Any]:
+    """Extract and summarize the prelinked-kext plist without writing files."""
+    segment = macho.get("prelink_info_segment")
+    if not segment:
+        return {"present": False, "reason": "__PRELINK_INFO segment not found"}
+    slice_offset = (macho.get("selected_slice") or {}).get("offset", 0)
+    fileoff = int(segment.get("fileoff", 0))
+    filesize = int(segment.get("filesize", 0))
+    start = slice_offset + fileoff
+    end = start + filesize
+    if filesize <= 0 or start < 0 or end > len(payload):
+        return {
+            "present": True, "parsed": False,
+            "reason": "segment range is empty or outside decompressed payload",
+            "slice_offset": slice_offset, "fileoff": fileoff,
+            "filesize": filesize, "payload_size": len(payload),
+        }
+    raw = payload[start:end]
+    parsed, plist_format = _load_prelink_plist(raw)
+    if parsed is None:
+        return {
+            "present": True, "parsed": False,
+            "reason": "could not decode plist from __PRELINK_INFO",
+            "segment_sha256": hashlib.sha256(raw).hexdigest(),
+            "segment_size_bytes": len(raw),
+            "first_32_bytes_hex": raw[:32].hex(),
+        }
+    kexts: dict[str, dict[str, Any]] = {}
+    for item in _walk_dicts(parsed):
+        bundle_id = item.get("CFBundleIdentifier")
+        if not isinstance(bundle_id, str) or not bundle_id:
+            continue
+        entry = {
+            "bundle_id": bundle_id,
+            "name": item.get("CFBundleName") or item.get("CFBundleDisplayName"),
+            "version": item.get("CFBundleVersion"),
+            "short_version": item.get("CFBundleShortVersionString"),
+            "prelink_bundle_path": item.get("_PrelinkBundlePath"),
+            "executable_path": item.get("CFBundleExecutable"),
+            "libraries": item.get("OSBundleLibraries") if isinstance(item.get("OSBundleLibraries"), dict) else {},
+        }
+        old = kexts.get(bundle_id)
+        if old is None or sum(v is not None for v in entry.values()) > sum(v is not None for v in old.values()):
+            kexts[bundle_id] = entry
+    ordered = [kexts[key] for key in sorted(kexts)]
+    return {
+        "present": True, "parsed": True, "plist_format": plist_format,
+        "top_level_type": type(parsed).__name__,
+        "top_level_keys": sorted(parsed.keys()) if isinstance(parsed, dict) else [],
+        "segment_size_bytes": len(raw),
+        "segment_sha256": hashlib.sha256(raw).hexdigest(),
+        "kext_count": len(ordered), "kexts": ordered,
+    }
+
+
 def inspect_ipsw(path: Path, board: str, chip_id: int, board_id: int) -> dict[str, Any]:
     if not path.is_file():
         raise FileNotFoundError(path)
@@ -260,6 +352,9 @@ def inspect_ipsw(path: Path, board: str, chip_id: int, board_id: int) -> dict[st
     im4p.payload.decompress()
     payload = bytes(im4p.payload.data)
 
+    macho = parse_macho64(payload)
+    prelink = summarize_prelink(payload, macho)
+
     return {
         "file": path.name,
         "product_version": manifest.get("ProductVersion"),
@@ -273,7 +368,8 @@ def inspect_ipsw(path: Path, board: str, chip_id: int, board_id: int) -> dict[st
         "kpp_extra_size_bytes": len(extra) if extra else 0,
         "kpp_extra_sha256": hashlib.sha256(extra).hexdigest() if extra else None,
         "decompressed_kernel_sha256": hashlib.sha256(payload).hexdigest(),
-        "macho": parse_macho64(payload),
+        "macho": macho,
+        "prelink_info": prelink,
     }
 
 

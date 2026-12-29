@@ -15,11 +15,20 @@ CACHE_DIR="$ROOT_DIR/.cache"
 ENGINE_DIR="$CACHE_DIR/engine"
 PROCURSUS_DIR="$CACHE_DIR/procursus"
 SKIP_DOWNLOAD=0
+TARGET_MODEL="n71"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --ipsw-dir) IPSW_DIR="$2"; shift 2 ;;
     --skip-download) SKIP_DOWNLOAD=1; shift ;;
+    --target)
+      case "$2" in
+        n66_ios16|n66ap_ios16|n66map_ios16|n66) TARGET_MODEL="n66" ;;
+        n71_ios16|n71) TARGET_MODEL="n71" ;;
+        *) echo "Unsupported A9 target for 01_fetch_assets.sh: $2" >&2; exit 2 ;;
+      esac
+      shift 2
+      ;;
     *) echo "Unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -151,12 +160,21 @@ resolve_or_fetch_ipsw() {
 }
 
 echo "=== [1/3] Checking / Downloading Stock Apple IPSWs ==="
-FETCH_STEP="FETCH_IPSW_6S"
-resolve_or_fetch_ipsw "iPhone 6s (15.8.8)" "$IPSW_6S_1588_GLOB" "$IPSW_6S_1588_NAME" "$IPSW_6S_1588_URL"
-FETCH_STEP="FETCH_IPSW_IPAD5"
-resolve_or_fetch_ipsw "iPad 5 (16.7.16)" "$IPSW_IPAD5_16716_GLOB" "$IPSW_IPAD5_16716_NAME" "$IPSW_IPAD5_16716_URL"
-FETCH_STEP="FETCH_IPSW_IP8"
-resolve_or_fetch_ipsw "iPhone 8 (16.7.16)" "$IPSW_IP8_16716_GLOB" "$IPSW_IP8_16716_NAME" "$IPSW_IP8_16716_URL"
+if [[ "$TARGET_MODEL" == "n66" ]]; then
+  FETCH_STEP="FETCH_IPSW_6SP"
+  resolve_or_fetch_ipsw "iPhone 6s Plus (15.8.8)" "$IPSW_6SP_1588_GLOB" "$IPSW_6SP_1588_NAME" "$IPSW_6SP_1588_URL"
+  FETCH_STEP="FETCH_IPSW_IPAD5"
+  resolve_or_fetch_ipsw "iPad 5 (16.7.16)" "$IPSW_IPAD5_16716_GLOB" "$IPSW_IPAD5_16716_NAME" "$IPSW_IPAD5_16716_URL"
+  FETCH_STEP="FETCH_IPSW_IP8P"
+  resolve_or_fetch_ipsw "iPhone 8 Plus (16.7.16)" "$IPSW_IP8P_16716_GLOB" "$IPSW_IP8P_16716_NAME" "$IPSW_IP8P_16716_URL"
+else
+  FETCH_STEP="FETCH_IPSW_6S"
+  resolve_or_fetch_ipsw "iPhone 6s (15.8.8)" "$IPSW_6S_1588_GLOB" "$IPSW_6S_1588_NAME" "$IPSW_6S_1588_URL"
+  FETCH_STEP="FETCH_IPSW_IPAD5"
+  resolve_or_fetch_ipsw "iPad 5 (16.7.16)" "$IPSW_IPAD5_16716_GLOB" "$IPSW_IPAD5_16716_NAME" "$IPSW_IPAD5_16716_URL"
+  FETCH_STEP="FETCH_IPSW_IP8"
+  resolve_or_fetch_ipsw "iPhone 8 (16.7.16)" "$IPSW_IP8_16716_GLOB" "$IPSW_IP8_16716_NAME" "$IPSW_IP8_16716_URL"
+fi
 
 echo "=== [2/3] Checking / Downloading Upstream A9 Boot & Restore Runtime ==="
 FETCH_STEP="FETCH_ENGINE"

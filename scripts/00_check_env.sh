@@ -765,21 +765,27 @@ check_device_cpid() {
   echo "[*] Detected device: MODE=${mode:-unknown} CPID=${cpid:-unknown} BDID=${bdid:-unknown} ECID=${ecid_dec:-${ecid:-unknown}} PWND=${pwnd:-none}"
 
   if [[ "$cpid" == "0x8003" || "$cpid" == "0x8000" ]]; then
-    if [[ -n "$bdid" && "$bdid" != "0x04" ]]; then
+    local expect_bdid="0x04"
+    local expect_name="iPhone 6s (N71AP/N71mAP)"
+    if [[ "${YIGITZRA1N_TARGET_MODEL:-n71}" == "n66" ]]; then
+      expect_bdid="0x06"
+      expect_name="iPhone 6s Plus (N66AP/N66mAP)"
+    fi
+    if [[ -n "$bdid" && "$bdid" != "$expect_bdid" ]]; then
       case "$bdid" in
         0x06)
-          echo "[STOP] iPhone 6s Plus (CPID $cpid / BDID 0x06 / N66AP-N66mAP) detected — NOT supported yet!" >&2
-          echo "       This release only supports the 4.7-inch iPhone 6s (BDID 0x04 / N71AP-N71mAP)." >&2
-          echo "       Restoring N71 images onto a 6s Plus fails BuildManifest/panel/touch compatibility." >&2
-          if declare -F telemetry_send >/dev/null 2>&1; then
-            telemetry_send "security_block" "${TELEMETRY_CMD:-${CMD:-unknown}}" "${TELEMETRY_STEP:-BDID_CHECK}" "00_check_env.sh" "$LINENO" 2 "bdid_0x06_6s_plus_blocked" "iPhone 6s Plus (BDID 0x06 / $cpid) blocked"
-            telemetry_mark_reported
-          fi
+          echo "[STOP] iPhone 6s Plus (CPID $cpid / BDID 0x06 / N66AP-N66mAP) detected while target is ${expect_name}!" >&2
+          echo "       Re-run with '--target n66_ios16' (or '--target auto')." >&2
+          return 2
+          ;;
+        0x04)
+          echo "[STOP] iPhone 6s (CPID $cpid / BDID 0x04 / N71AP-N71mAP) detected while target is ${expect_name}!" >&2
+          echo "       Re-run with '--target n71_ios16' (or '--target auto')." >&2
           return 2
           ;;
         0x02)
           echo "[STOP] iPhone SE (1st gen / CPID $cpid / BDID 0x02 / N69AP-N69uAP) detected — NOT supported!" >&2
-          echo "       This release only supports the 4.7-inch iPhone 6s (BDID 0x04)." >&2
+          echo "       Supported A9 targets: iPhone 6s (0x04) and iPhone 6s Plus (0x06)." >&2
           if declare -F telemetry_send >/dev/null 2>&1; then
             telemetry_send "security_block" "${TELEMETRY_CMD:-${CMD:-unknown}}" "${TELEMETRY_STEP:-BDID_CHECK}" "00_check_env.sh" "$LINENO" 2 "bdid_0x02_unsupported" "iPhone SE 1st gen (BDID 0x02 / $cpid) blocked"
             telemetry_mark_reported
@@ -788,7 +794,7 @@ check_device_cpid() {
           ;;
         0x10|0x12)
           echo "[STOP] iPad 5th gen (CPID $cpid / BDID $bdid) detected — NOT supported!" >&2
-          echo "       This release targets the iPhone 6s (BDID 0x04), not the donor iPad." >&2
+          echo "       This release targets iPhone 6s / 6s Plus, not the donor iPad." >&2
           if declare -F telemetry_send >/dev/null 2>&1; then
             telemetry_send "security_block" "${TELEMETRY_CMD:-${CMD:-unknown}}" "${TELEMETRY_STEP:-BDID_CHECK}" "00_check_env.sh" "$LINENO" 2 "bdid_ipad5_blocked" "iPad 5th gen (BDID $bdid / $cpid) blocked"
             telemetry_mark_reported
@@ -796,7 +802,7 @@ check_device_cpid() {
           return 2
           ;;
         *)
-          echo "[STOP] Unsupported A9 board BDID: $bdid (CPID $cpid). Expected iPhone 6s (BDID 0x04)." >&2
+          echo "[STOP] Unsupported A9 board BDID: $bdid (CPID $cpid). Expected ${expect_name} (BDID ${expect_bdid})." >&2
           if declare -F telemetry_send >/dev/null 2>&1; then
             telemetry_send "security_block" "${TELEMETRY_CMD:-${CMD:-unknown}}" "${TELEMETRY_STEP:-BDID_CHECK}" "00_check_env.sh" "$LINENO" 2 "bdid_unsupported_blocked" "Unsupported A9 BDID $bdid ($cpid)"
             telemetry_mark_reported
@@ -807,14 +813,24 @@ check_device_cpid() {
     fi
   fi
 
+  local a9_label="iPhone 6s"
+  local a9_tsmc="N71mAP"
+  local a9_sam="N71AP"
+  local a9_bdid_def="0x04"
+  if [[ "${YIGITZRA1N_TARGET_MODEL:-n71}" == "n66" ]]; then
+    a9_label="iPhone 6s Plus"
+    a9_tsmc="N66mAP"
+    a9_sam="N66AP"
+    a9_bdid_def="0x06"
+  fi
   if [[ "$cpid" == "0x8003" ]]; then
     export YIGITZRA1N_DEVICE_SOC="tsmc_0x8003"
-    echo "[+] Confirmed TSMC A9 (iPhone 6s N71mAP / s8003, BDID ${bdid:-0x04})."
+    echo "[+] Confirmed TSMC A9 (${a9_label} ${a9_tsmc} / s8003, BDID ${bdid:-$a9_bdid_def})."
     return 0
   elif [[ "$cpid" == "0x8000" ]]; then
     export YIGITZRA1N_DEVICE_SOC="samsung_0x8000"
     export YIGITZRA1N_S8000_CONFIRMED=1
-    echo "[+] Confirmed Samsung A9 (iPhone 6s N71AP / s8000, BDID ${bdid:-0x04})."
+    echo "[+] Confirmed Samsung A9 (${a9_label} ${a9_sam} / s8000, BDID ${bdid:-$a9_bdid_def})."
     return 0
   else
     if [[ "$force" == "1" ]]; then
@@ -885,14 +901,18 @@ PY
 
   echo "[*] Connected USB iOS device detected: ProductType=$ptype HardwareModel=${hw:-unknown}"
 
-  if [[ "$ptype" == "iPhone8,2" ]]; then
-    echo "[STOP] iPhone 6s Plus ($ptype / ${hw:-N66*}) detected — NOT supported yet!" >&2
-    echo "       This release only supports the 4.7-inch iPhone 6s (iPhone8,1 / N71mAP-N71AP)." >&2
-    echo "       Stopping before downloading ~30 GB of IPSWs." >&2
-    if declare -F telemetry_send >/dev/null 2>&1; then
-      telemetry_send "security_block" "${TELEMETRY_CMD:-${CMD:-unknown}}" "${TELEMETRY_STEP:-PREPARE_1_ENV}" "00_check_env.sh" "$LINENO" 2 "product_6s_plus_blocked" "iPhone 6s Plus ($ptype / $hw) blocked in prepare"
-      telemetry_mark_reported
+  if [[ "${YIGITZRA1N_TARGET_MODEL:-n71}" == "n66" ]]; then
+    if [[ "$ptype" == "iPhone8,2" ]]; then
+      echo "[+] Confirmed iPhone 6s Plus ($ptype / ${hw:-N66*})."
+    elif [[ "$ptype" == "iPhone8,1" ]]; then
+      echo "[STOP] Connected device is iPhone 6s ($ptype / ${hw:-N71*}) while target is n66_ios16! Re-run with '--target n71_ios16' (or '--target auto')." >&2
+      exit 1
+    else
+      echo "[STOP] Connected device ($ptype / ${hw:-unknown}) is not an iPhone 6s Plus (iPhone8,2)." >&2
+      exit 1
     fi
+  elif [[ "$ptype" == "iPhone8,2" ]]; then
+    echo "[STOP] iPhone 6s Plus ($ptype / ${hw:-N66*}) detected while target is n71_ios16! Re-run with '--target n66_ios16' (or '--target auto')." >&2
     exit 1
   elif [[ "$ptype" != "iPhone8,1" ]]; then
     echo "[STOP] Connected device ($ptype / ${hw:-unknown}) is not an iPhone 6s (iPhone8,1)." >&2

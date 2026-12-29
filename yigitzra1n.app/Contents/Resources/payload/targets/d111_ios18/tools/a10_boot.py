@@ -289,7 +289,10 @@ def fix_recovery_autoboot(do_reboot: bool = False) -> None:
 BOARD_BDIDS = {
     "d111ap": ({"0x0e"}, "iPhone 7 Plus (D111)"),
     "d101ap": ({"0x0c"}, "iPhone 7 (D101 · Experimental)"),
+    "d11ap":  ({"0x0a"}, "iPhone 7 Plus Qualcomm (D11 · Experimental)"),
+    "d10ap":  ({"0x08"}, "iPhone 7 Qualcomm (D10 · Experimental)"),
 }
+STALE_LLB_EXIT_CODE = 44
 
 def wait_for_dfu(expected_ecid: str | None = None, board: str = "d111ap", avoid_nonc: str = "") -> dict[str, str]:
     allowed_bdids, dev_label = BOARD_BDIDS.get(board, BOARD_BDIDS["d111ap"])
@@ -866,11 +869,18 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                     fix_recovery_autoboot()
                     time.sleep(1.5)
                 if attempt_reason == "post_llb_recovery_bnch_mismatch":
-                    tgt_id = "d101_ios18" if board == "d101ap" else "d111_ios18"
-                    raise RuntimeError(
-                        f"Stale A10 LLB bundle detected (nonce mismatch; quarantined as *.stale). "
-                        f"Re-run 'yigitzra1n prepare --target {tgt_id}' or retry boot to regenerate LLB."
+                    tgt_map = {
+                        "d101ap": "d101_ios18",
+                        "d111ap": "d111_ios18",
+                        "d10ap":  "d10_ios18",
+                        "d11ap":  "d11_ios18",
+                    }
+                    tgt_id = tgt_map.get(board, "d111_ios18")
+                    sys.stderr.write(
+                        f"[!] Stale A10 LLB bundle detected (nonce mismatch; quarantined as *.stale). "
+                        f"Re-run 'yigitzra1n prepare --target {tgt_id}' or retry boot to regenerate LLB.\n"
                     )
+                    raise SystemExit(STALE_LLB_EXIT_CODE)
             else:
                 p1_ctx = f", p1_rc={p1_rc}, p1_tail={p1_tail!r}" if (p1_rc is not None or p1_tail) else ""
                 hist_ctx = f", history={attempt_reasons}" if attempt_reasons else ""
@@ -987,7 +997,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
         pongo.cmd("bootx", wait=False)
         bootx_sent = True
         if with_overlay:
-            dev_short = "iPhone 7" if board == "d101ap" else "iPhone 7 Plus"
+            dev_short = "iPhone 7" if board in ("d101ap", "d10ap") else "iPhone 7 Plus"
             print(f"[+] Boot handoff complete! {dev_short} is starting iOS 18.7.12.", flush=True)
         else:
             print("[+] Installer ramdisk booted. Waiting for USB...", flush=True)
@@ -1003,6 +1013,6 @@ if __name__ == "__main__":
     ap.add_argument("--ecid", default=None)
     ap.add_argument("--no-overlay", action="store_true")
     ap.add_argument("--direct-pongo", action="store_true")
-    ap.add_argument("--board", default="d111ap", choices=["d111ap", "d101ap"])
+    ap.add_argument("--board", default="d111ap", choices=["d111ap", "d101ap", "d11ap", "d10ap"])
     args = ap.parse_args()
     boot_a10(args.llb, args.sep, args.ramdisk, args.boot_args, with_overlay=not args.no_overlay, expected_ecid=args.ecid, direct_pongo=args.direct_pongo, board=args.board)

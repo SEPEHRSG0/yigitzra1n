@@ -154,14 +154,17 @@ def utc_now_iso() -> str:
 
 def build_initial_manifest(root_dir: Path) -> dict:
     now_iso = utc_now_iso()
+    patches = {
+        name: {"version": ver, "updated_at": now_iso}
+        for name, ver in PATCH_VERSIONS.items()
+    }
+    if "pmu_kernel_dt" in patches:
+        patches["pmu_kernel_dt"] = {"version": "0.0.0", "updated_at": now_iso}
     return {
         "schema": 1,
         "yigitzra1n_version": read_tool_version(root_dir),
         "updated_at": now_iso,
-        "patches": {
-            name: {"version": ver, "updated_at": now_iso}
-            for name, ver in PATCH_VERSIONS.items()
-        },
+        "patches": patches,
     }
 
 def write_initial_manifest_file(root_dir: Path, out_path: Path) -> None:
@@ -277,6 +280,10 @@ def scp_put(host: str, pw: str, opts: list[str], local: Path, remote: str, timeo
 
 def detect_board_from_text(txt: str) -> str:
     low = txt.lower()
+    if "n66map" in low:
+        return "n66map"
+    if "n66ap" in low:
+        return "n66ap"
     if "n71map" in low or "s8003" in low or "j71t" in low:
         return "n71map"
     if "n71ap" in low or "s8000" in low or "j71s" in low:
@@ -459,7 +466,7 @@ def migrate_thermal_tweaks_ssh(host: str, pw: str, opts: list[str]) -> None:
 def restore_thermal_ssh(host: str, pw: str, opts: list[str]) -> bool:
     ssh_run(host, pw, opts, "mount -uw / 2>/dev/null || true", timeout=20)
     restored = False
-    for board in ("N71mAP", "N71AP"):
+    for board in ("N71mAP", "N71AP", "N66mAP", "N66AP"):
         p = f"/System/Library/ThermalMonitor/{board}-Info.plist"
         bak = f"/usr/local/share/backups/{board}-Info.plist.orig"
         r = ssh_run(
@@ -1189,7 +1196,7 @@ def apply_bbvoice_fix_ssh(
         'CNT=0; '
         'if [ -d "/System/Library/Carrier Bundles/iPhone" ]; then '
         '  CNT=$(find "/System/Library/Carrier Bundles/iPhone" -maxdepth 3 -type f '
-        '    \\( -name "overrides_N71*" -o -name "overrides_n71*" \\) '
+        '    \\( -name "overrides_N66*" -o -name "overrides_n66*" -o -name "overrides_N71*" -o -name "overrides_n71*" \\) '
         '    -print -delete 2>/dev/null | wc -l | tr -d " "); '
         'fi; '
         'if [ ! -e "/System/Library/CountryBundles/iPhone" ] && [ -d "/System/Library/CountryBundles/iPad" ]; then '
@@ -1212,7 +1219,7 @@ def is_vp_audio_fix_installed_ssh(host: str, pw: str, opts: list[str]) -> bool:
         opts,
         f'[ -f "{VPFIX_DYLIB}" ] && [ -f "{MEDIASERVERD_BIN}" ] && '
         f'grep -ao "libn71m_vpfix.dylib" "{MEDIASERVERD_BIN}" 2>/dev/null | head -n 1 | grep -q "libn71m_vpfix.dylib" && '
-        f'ls /Library/Audio/Tunings/N71/VPV4/d20-* >/dev/null 2>&1',
+        f'(ls /Library/Audio/Tunings/N71/VPV4/d20-* >/dev/null 2>&1 || ls /Library/Audio/Tunings/N66/VPV4/d20-* >/dev/null 2>&1)',
         timeout=15,
     )
     return r.returncode == 0
@@ -1273,9 +1280,11 @@ def apply_vp_audio_fix_ssh(
         injected = True
 
     d20_total = 0
-    r_has_n71 = ssh_run(host, pw, opts, '[ -d "/Library/Audio/Tunings/N71" ] && [ ! -L "/Library/Audio/Tunings/N71" ]', timeout=15)
-    if r_has_n71.returncode == 0:
-        with tempfile.TemporaryDirectory(prefix="yg_tun_n71_") as td_s:
+    for tun_board, tun_low in (("N71", "n71"), ("N66", "n66")):
+        r_has = ssh_run(host, pw, opts, f'[ -d "/Library/Audio/Tunings/{tun_board}" ] && [ ! -L "/Library/Audio/Tunings/{tun_board}" ]', timeout=15)
+        if r_has.returncode != 0:
+            continue
+        with tempfile.TemporaryDirectory(prefix=f"yg_tun_{tun_low}_") as td_s:
             td = Path(td_s)
             src_tgz = td / "src.tgz"
             dst_tgz = td / "d20.tgz"
@@ -1284,14 +1293,14 @@ def apply_vp_audio_fix_ssh(
                 pw,
                 opts,
                 'rm -f /tmp/yg_tun_src.tgz && '
-                'tar -czf /tmp/yg_tun_src.tgz -C "/Library/Audio/Tunings/N71" VPV4 AU 2>/dev/null || '
-                'tar -czf /tmp/yg_tun_src.tgz -C "/Library/Audio/Tunings/N71" VPV4',
+                f'tar -czf /tmp/yg_tun_src.tgz -C "/Library/Audio/Tunings/{tun_board}" VPV4 AU 2>/dev/null || '
+                f'tar -czf /tmp/yg_tun_src.tgz -C "/Library/Audio/Tunings/{tun_board}" VPV4',
                 timeout=30,
             )
             if r_pack.returncode == 0:
                 scp_get(host, pw, opts, "/tmp/yg_tun_src.tgz", src_tgz)
                 ssh_run(host, pw, opts, "rm -f /tmp/yg_tun_src.tgz", timeout=15)
-                stage = td / "N71"
+                stage = td / tun_board
                 stage.mkdir(parents=True, exist_ok=True)
                 subprocess.run(["tar", "-xzf", str(src_tgz), "-C", str(stage)], check=True)
                 for sub in ("VPV4", "AU"):
@@ -1299,7 +1308,7 @@ def apply_vp_audio_fix_ssh(
                     if sd.is_dir():
                         for p in sd.glob("d20-*"):
                             p.unlink(missing_ok=True)
-                cnt = generate_d20_tunings(stage, "n71")
+                cnt = generate_d20_tunings(stage, tun_low)
                 if cnt > 0:
                     d20_stage = td / "d20_out"
                     for sub in ("VPV4", "AU"):
@@ -1318,11 +1327,11 @@ def apply_vp_audio_fix_ssh(
                         host,
                         pw,
                         opts,
-                        'rm -f "/Library/Audio/Tunings/N71/VPV4"/d20-* "/Library/Audio/Tunings/N71/AU"/d20-* 2>/dev/null || true; '
-                        'tar -xzf /tmp/yg_tun_d20.tgz -C "/Library/Audio/Tunings/N71" && '
+                        f'rm -f "/Library/Audio/Tunings/{tun_board}/VPV4"/d20-* "/Library/Audio/Tunings/{tun_board}/AU"/d20-* 2>/dev/null || true; '
+                        f'tar -xzf /tmp/yg_tun_d20.tgz -C "/Library/Audio/Tunings/{tun_board}" && '
                         'rm -f /tmp/yg_tun_d20.tgz && '
-                        'chown -R 0:0 "/Library/Audio/Tunings/N71/VPV4"/d20-* "/Library/Audio/Tunings/N71/AU"/d20-* 2>/dev/null || true; '
-                        'chmod 644 "/Library/Audio/Tunings/N71/VPV4"/d20-* "/Library/Audio/Tunings/N71/AU"/d20-* 2>/dev/null || true',
+                        f'chown -R 0:0 "/Library/Audio/Tunings/{tun_board}/VPV4"/d20-* "/Library/Audio/Tunings/{tun_board}/AU"/d20-* 2>/dev/null || true; '
+                        f'chmod 644 "/Library/Audio/Tunings/{tun_board}/VPV4"/d20-* "/Library/Audio/Tunings/{tun_board}/AU"/d20-* 2>/dev/null || true',
                         timeout=30,
                     )
                     d20_total += cnt
@@ -1386,14 +1395,14 @@ def apply_jetsam_stability_ssh(host: str, pw: str, opts: list[str]) -> str:
         host,
         pw,
         opts,
-        'for m in N71 N71m; do '
+        'for m in N71 N71m N66 N66m; do '
         'p="/System/Library/LaunchDaemons/com.apple.jetsamproperties.${m}.plist"; '
         '[ -f "$p" ] && echo "$p"; done',
         timeout=15,
     )
     paths = [ln.strip() for ln in r_ls.stdout.splitlines() if ln.strip()]
     if not paths:
-        return "No N71/N71m jetsamproperties plists found on device"
+        return "No N71/N71m/N66/N66m jetsamproperties plists found on device"
     updated_files = 0
     total_fields = 0
     with tempfile.TemporaryDirectory(prefix="yg_jet_") as td_s:
@@ -1430,14 +1439,14 @@ def apply_camera_video_fix_ssh(host: str, pw: str, opts: list[str]) -> str:
         host,
         pw,
         opts,
-        'for m in N71 N71m; do '
+        'for m in N71 N71m N66 N66m; do '
         'p="/System/Library/PrivateFrameworks/CMCapture.framework/${m}/CameraSetup.plist"; '
         '[ -f "$p" ] && echo "$p"; done',
         timeout=15,
     )
     paths = [ln.strip() for ln in r_ls.stdout.splitlines() if ln.strip()]
     if not paths:
-        return "No N71/N71m CameraSetup.plist found on device"
+        return "No N71/N71m/N66/N66m CameraSetup.plist found on device"
     updated_files = 0
     with tempfile.TemporaryDirectory(prefix="yg_camvis_") as td_s:
         td = Path(td_s)
@@ -1620,7 +1629,7 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
     backup_root = root_dir / "build/backups"
     launcher_path = Path(args.launcher) if args.launcher else (root_dir / "build/bin/ios16_sshd_launcher")
     photos_dylib_path = Path(args.photos_dylib) if args.photos_dylib else (root_dir / "build/bin/libn71m_photosposterfix.dylib")
-    poster_dylib_path = root_dir / "build/bin/libn71m_posterfix.dylib"
+    poster_dylib_path = Path(args.poster_dylib) if args.poster_dylib else (root_dir / "build/bin/libn71m_posterfix.dylib")
     notes_dylib_path = Path(args.notes_dylib) if args.notes_dylib else (root_dir / "build/bin/libn71m_notesfix.dylib")
     bbvoice_dylib_path = Path(args.bbvoice_dylib) if args.bbvoice_dylib else (root_dir / "build/bin/libn71m_bbvoice.dylib")
     vpfix_dylib_path = Path(args.vpfix_dylib) if args.vpfix_dylib else (root_dir / "build/bin/libn71m_vpfix.dylib")
@@ -1702,8 +1711,16 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
             dt_map = {
                 "n71map": Path(args.dt_n71map),
                 "n71ap": Path(args.dt_n71ap),
+                "n66map": Path(args.dt_n66map),
+                "n66ap": Path(args.dt_n66ap),
             }
+            if board not in dt_map:
+                raise RuntimeError(f"Unsupported board for DeviceTree map: {board}")
             dt_im4p_path = dt_map[board]
+            if board.startswith("n66") and kc_im4p_path.name == "kernelcache.release.n71.im4p":
+                cand_n66_kc = Path(args.root_dir) / "build/n66_ios16/kernelcache.release.n66.im4p"
+                if cand_n66_kc.is_file():
+                    kc_im4p_path = cand_n66_kc
             if not kc_im4p_path.is_file():
                 raise RuntimeError(f"Missing kernelcache IM4P: {kc_im4p_path}")
             if not dt_im4p_path.is_file():
@@ -1966,11 +1983,15 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root-dir", default=str(SCRIPT_DIR.parent))
+    ap.add_argument("--target-model", choices=["n71", "n66"], default="")
     ap.add_argument("--kc-im4p", default="")
     ap.add_argument("--dt-n71map", default="")
     ap.add_argument("--dt-n71ap", default="")
+    ap.add_argument("--dt-n66map", default="")
+    ap.add_argument("--dt-n66ap", default="")
     ap.add_argument("--launcher", default="")
     ap.add_argument("--photos-dylib", default="")
+    ap.add_argument("--poster-dylib", default="")
     ap.add_argument("--notes-dylib", default="")
     ap.add_argument("--bbvoice-dylib", default="")
     ap.add_argument("--vpfix-dylib", default="")
@@ -1993,18 +2014,28 @@ def main() -> None:
         print(f"[+] Wrote initial patch manifest ({len(PATCH_VERSIONS)} patches) -> {out_p}")
         sys.exit(0)
 
+    target_model = (args.target_model or os.environ.get("YIGITZRA1N_TARGET_MODEL", "n71")).strip().lower()
+    is_n66_model = target_model == "n66"
     if not args.kc_im4p:
-        args.kc_im4p = str(root / "build/kernelcache.release.n71.im4p")
+        args.kc_im4p = str(root / ("build/n66_ios16/kernelcache.release.n66.im4p" if is_n66_model else "build/kernelcache.release.n71.im4p"))
     if not args.dt_n71map:
         args.dt_n71map = str(root / "build/DeviceTree.n71map.im4p")
     if not args.dt_n71ap:
         args.dt_n71ap = str(root / "build/DeviceTree.n71ap.im4p")
+    if not args.dt_n66map:
+        args.dt_n66map = str(root / "build/n66_ios16/DeviceTree.n66map.im4p")
+    if not args.dt_n66ap:
+        args.dt_n66ap = str(root / "build/n66_ios16/DeviceTree.n66ap.im4p")
 
     if args.check_local:
         try:
             verify_v22_kernel_im4p(Path(args.kc_im4p))
-            verify_v22_dt_im4p(Path(args.dt_n71map))
-            verify_v22_dt_im4p(Path(args.dt_n71ap))
+            if is_n66_model:
+                verify_v22_dt_im4p(Path(args.dt_n66map))
+                verify_v22_dt_im4p(Path(args.dt_n66ap))
+            else:
+                verify_v22_dt_im4p(Path(args.dt_n71map))
+                verify_v22_dt_im4p(Path(args.dt_n71ap))
             sys.exit(0)
         except Exception as exc:
             print(f"[*] Local PMU artifacts need rebuild: {exc}")

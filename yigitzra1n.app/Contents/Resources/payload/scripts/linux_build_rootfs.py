@@ -293,7 +293,20 @@ def main() -> int:
     ap.add_argument("--ip8-os", required=True)
     ap.add_argument("--ip8-sys", default="")
     ap.add_argument("--ip8-app", default="")
+    ap.add_argument("--target-model", choices=["n71", "n66"], default="n71")
+    ap.add_argument("--os-dmg-name", default="098-68805-067.dmg")
     args = ap.parse_args()
+
+    is_n66 = args.target_model == "n66"
+    model_a = "N66" if is_n66 else "N71"
+    model_b = "N66m" if is_n66 else "N71m"
+    model_a_low = "n66" if is_n66 else "n71"
+    model_ap = "N66AP" if is_n66 else "N71AP"
+    model_map = "N66mAP" if is_n66 else "N71mAP"
+    device_label = "iPhone 6s Plus" if is_n66 else "iPhone 6s"
+    ip8_label = "iPhone 8 Plus" if is_n66 else "iPhone 8"
+    jetsam_donor_base = "D21" if is_n66 else "D20"
+    os_dmg_name = args.os_dmg_name
 
     root_dir = Path(args.root)
     build_dir = Path(args.build_dir)
@@ -347,12 +360,27 @@ def main() -> int:
     ipad5_sys_dmg.unlink(missing_ok=True)
     ipad5_app_dmg.unlink(missing_ok=True)
 
-    print("  [*] Patching dyld_shared_cache_arm64.05 (N71AP/N71mAP -> J128AP Mav13 PCIe profile)...")
-    dsc05 = sys_dst / "System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64.05"
+    print(f"  [*] Patching dyld_shared_cache_arm64.05 ({model_ap}/{model_map} -> J128AP Mav13 PCIe profile)...")
+    dsc_dir = sys_dst / "System/Library/Caches/com.apple.dyld"
+    dsc05 = dsc_dir / "dyld_shared_cache_arm64.05"
     dsc05_pat = work / "dyld_shared_cache_arm64.05.patched"
-    subprocess.run([str(bin_dir / "dscpatch_n71"), str(dsc05), str(dsc05_pat)], check=True)
+    dsc_cmd = [str(bin_dir / "dscpatch_n71"), str(dsc05), str(dsc05_pat)]
+    if is_n66:
+        dsc_cmd.append("--n66")
+    subprocess.run(dsc_cmd, check=True)
     shutil.move(str(dsc05_pat), str(dsc05))
     os.chmod(dsc05, 0o755)
+    if is_n66:
+        for dsc_num, dsc_mode in (("09", "atc"), ("13", "mav13"), ("31", "pool31")):
+            dsc_file = dsc_dir / f"dyld_shared_cache_arm64.{dsc_num}"
+            if dsc_file.is_file():
+                print(f"  [*] Patching dyld_shared_cache_arm64.{dsc_num} ({dsc_mode}, n66)...")
+                dsc_pat = work / f"dyld_shared_cache_arm64.{dsc_num}.patched"
+                subprocess.run([str(bin_dir / "dscpatch_n71"), str(dsc_file), str(dsc_pat), dsc_mode], check=True)
+                shutil.move(str(dsc_pat), str(dsc_file))
+                os.chmod(dsc_file, 0o755)
+            else:
+                print(f"  [!] DSC{dsc_num} not found at {dsc_file} — skipping {dsc_mode} patch")
 
     # Extract specific files needed from R16 (for patching, backups, jetsam merging, loctables)
     from fix_loctables_iphone import EXPLICIT_IP8_COPIES, MERGE_WITH_IPAD_FALLBACK
@@ -373,10 +401,11 @@ def main() -> int:
         "usr/libexec/backboardd",
         "usr/libexec/locationd",
         "usr/libexec/watchdogd",
+        "System/Library/DataClassMigrators/CoreLocationMigrator.migrator/CoreLocationMigrator",
         "System/Library/xpc/launchd.plist",
         "System/Library/LaunchDaemons/com.apple.jetsamproperties.J72t.plist",
-        "System/Library/LaunchDaemons/com.apple.jetsamproperties.N71.plist",
-        "System/Library/LaunchDaemons/com.apple.jetsamproperties.N71m.plist",
+        f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{model_a}.plist",
+        f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{model_b}.plist",
     ]
     r16_loctable_rels: list[str] = []
     for p in r16_all_paths:
@@ -408,9 +437,9 @@ def main() -> int:
         if rel_dir in r16_dirs:
             (stage_r16 / rel_dir).mkdir(parents=True, exist_ok=True)
 
-    print("=== [4/7] Copying iPhone 6s 15.8.8 Hardware Firmware, Thermal Profile, Camera ISP Profiles, Audio Tunings & AOP ===")
+    print(f"=== [4/7] Copying {device_label} 15.8.8 Hardware Firmware, Thermal Profile, Camera ISP Profiles, Audio Tunings & AOP ===")
     i15_dmg = dmgs_dir / "i15_os.dmg"
-    extract_zip_entry_progress(Path(args.ipsw_1588), args.i15_os, i15_dmg, f"iPhone 6s 15.8.8 RootFS ({args.i15_os})")
+    extract_zip_entry_progress(Path(args.ipsw_1588), args.i15_os, i15_dmg, f"{device_label} 15.8.8 RootFS ({args.i15_os})")
     i15_img = ApfsImage(apfs_tool, i15_dmg)
     i15_inv_json = work / "i15_inv.json"
     i15_nodes = i15_img.load_inventory(i15_inv_json)
@@ -418,25 +447,25 @@ def main() -> int:
     i15_want_prefixes = (
         "usr/share/firmware/",
         "usr/lib/bbmasks/",
-        "System/Library/Frameworks/MediaToolbox.framework/N71",
-        "System/Library/Frameworks/MediaToolbox.framework/N71m",
-        "System/Library/PrivateFrameworks/ACTFramework.framework/N71",
-        "System/Library/PrivateFrameworks/ACTFramework.framework/N71m",
-        "System/Library/PrivateFrameworks/CMCapture.framework/N71",
-        "System/Library/PrivateFrameworks/CMCapture.framework/N71m",
-        "Library/Audio/Tunings/N71",
+        f"System/Library/Frameworks/MediaToolbox.framework/{model_a}",
+        f"System/Library/Frameworks/MediaToolbox.framework/{model_b}",
+        f"System/Library/PrivateFrameworks/ACTFramework.framework/{model_a}",
+        f"System/Library/PrivateFrameworks/ACTFramework.framework/{model_b}",
+        f"System/Library/PrivateFrameworks/CMCapture.framework/{model_a}",
+        f"System/Library/PrivateFrameworks/CMCapture.framework/{model_b}",
+        f"Library/Audio/Tunings/{model_a}",
     )
     i15_want_exact = {
-        "System/Library/ThermalMonitor/N71AP-Info.plist",
-        "System/Library/ThermalMonitor/N71mAP-Info.plist",
-        "System/Library/LaunchDaemons/com.apple.jetsamproperties.N71.plist",
-        "System/Library/LaunchDaemons/com.apple.jetsamproperties.N71m.plist",
+        f"System/Library/ThermalMonitor/{model_ap}-Info.plist",
+        f"System/Library/ThermalMonitor/{model_map}-Info.plist",
+        f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{model_a}.plist",
+        f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{model_b}.plist",
     }
     i15_subset = []
     for p in i15_nodes:
         if p in i15_want_exact or any(p.startswith(pref) for pref in i15_want_prefixes):
             i15_subset.append(p)
-        elif p.startswith("System/Library/ProductDocuments/RegulatoryImages/") and "N71" in Path(p).name:
+        elif p.startswith("System/Library/ProductDocuments/RegulatoryImages/") and model_a in Path(p).name:
             i15_subset.append(p)
     i15_img.extract_subset(i15_inv_json, i15_subset, mnt_r15)
     i15_dmg.unlink(missing_ok=True)
@@ -444,21 +473,30 @@ def main() -> int:
     r16_symlinks = {p for p, info in r16_nodes.items() if info.get("is_link")}
     # Apply 15.8.8 hardware profiles & firmwares onto stage_r16 (respecting --ignore-existing against r16_all_paths!)
     merge_tree(mnt_r15 / "usr/share/firmware", stage_r16 / "usr/share/firmware", existing_files=r16_all_paths, base_rel="usr/share/firmware", overwrite=False, symlink_paths=r16_symlinks)
+    if is_n66:
+        n66_mt_src = mnt_r15 / "usr/share/firmware/multitouch/N66.mtprops"
+        if n66_mt_src.is_file():
+            mt_dst_dir = stage_r16 / "usr/share/firmware/multitouch"
+            mt_dst_dir.mkdir(parents=True, exist_ok=True)
+            for mt_name in ("J71s.mtprops", "J71t.mtprops", "N66AP.mtprops", "N66mAP.mtprops"):
+                dst_p = mt_dst_dir / mt_name
+                shutil.copy2(n66_mt_src, dst_p)
+                os.chmod(dst_p, 0o644)
     if (mnt_r15 / "usr/lib/bbmasks").is_dir():
         merge_tree(mnt_r15 / "usr/lib/bbmasks", stage_r16 / "usr/lib/bbmasks", existing_files=r16_all_paths, base_rel="usr/lib/bbmasks", overwrite=False, symlink_paths=r16_symlinks)
     for rel in (
-        "System/Library/ThermalMonitor/N71AP-Info.plist",
-        "System/Library/ThermalMonitor/N71mAP-Info.plist",
-        "System/Library/Frameworks/MediaToolbox.framework/N71",
-        "System/Library/Frameworks/MediaToolbox.framework/N71m",
-        "System/Library/PrivateFrameworks/ACTFramework.framework/N71",
-        "System/Library/PrivateFrameworks/ACTFramework.framework/N71m",
-        "System/Library/LaunchDaemons/com.apple.jetsamproperties.N71.plist",
-        "System/Library/LaunchDaemons/com.apple.jetsamproperties.N71m.plist",
+        f"System/Library/ThermalMonitor/{model_ap}-Info.plist",
+        f"System/Library/ThermalMonitor/{model_map}-Info.plist",
+        f"System/Library/Frameworks/MediaToolbox.framework/{model_a}",
+        f"System/Library/Frameworks/MediaToolbox.framework/{model_b}",
+        f"System/Library/PrivateFrameworks/ACTFramework.framework/{model_a}",
+        f"System/Library/PrivateFrameworks/ACTFramework.framework/{model_b}",
+        f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{model_a}.plist",
+        f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{model_b}.plist",
         "System/Library/ProductDocuments/RegulatoryImages",
-        "System/Library/PrivateFrameworks/CMCapture.framework/N71",
-        "System/Library/PrivateFrameworks/CMCapture.framework/N71m",
-        "Library/Audio/Tunings/N71",
+        f"System/Library/PrivateFrameworks/CMCapture.framework/{model_a}",
+        f"System/Library/PrivateFrameworks/CMCapture.framework/{model_b}",
+        f"Library/Audio/Tunings/{model_a}",
     ):
         src_p = mnt_r15 / rel
         if src_p.exists():
@@ -467,7 +505,7 @@ def main() -> int:
             else:
                 merge_tree(src_p, stage_r16 / rel, overwrite=True)
 
-    for cam_model in ("N71", "N71m"):
+    for cam_model in (model_a, model_b):
         av_p = stage_r16 / f"System/Library/PrivateFrameworks/CMCapture.framework/{cam_model}/AVCaptureSession.plist"
         if av_p.is_file():
             subprocess.run([args.venv_py, str(root_dir / "scripts/patch_cmcapture_plist.py"), str(av_p)], check=True)
@@ -475,12 +513,15 @@ def main() -> int:
         if cs_p.is_file():
             subprocess.run([args.venv_py, str(root_dir / "scripts/patch_cmcapture_plist.py"), str(cs_p)], check=True)
 
-    tun_dir = stage_r16 / "Library/Audio/Tunings/N71"
+    tun_dir = stage_r16 / f"Library/Audio/Tunings/{model_a}"
     if tun_dir.is_dir():
-        subprocess.run([args.venv_py, str(root_dir / "scripts/gen_vpv4_d20_tunings.py"), str(tun_dir), "n71"], check=True)
+        subprocess.run([args.venv_py, str(root_dir / "scripts/gen_vpv4_d20_tunings.py"), str(tun_dir), model_a_low], check=True)
+        tun_b = stage_r16 / f"Library/Audio/Tunings/{model_b}"
+        if not tun_b.exists() and not tun_b.is_symlink():
+            os.symlink(model_a, tun_b)
 
     (stage_r16 / "usr/local/share/backups").mkdir(parents=True, exist_ok=True)
-    for tm_board in ("N71AP", "N71mAP"):
+    for tm_board in (model_ap, model_map):
         tm_p = stage_r16 / f"System/Library/ThermalMonitor/{tm_board}-Info.plist"
         if tm_p.is_file():
             tm_bak = stage_r16 / f"usr/local/share/backups/{tm_board}-Info.plist.orig"
@@ -504,9 +545,9 @@ def main() -> int:
     os.chmod(aop_out, 0o644)
     print(f"[+] Extracted s8000aop.bin ({len(aop_im.payload.data)} B)")
 
-    print("=== [5/7] Integrating iPhone 8 (16.7.16) iPhone UI Layer, Carrier Bundles, Keyboard, Wallpapers & Ringtones ===")
+    print(f"=== [5/7] Integrating {ip8_label} (16.7.16) iPhone UI Layer, Carrier Bundles, Keyboard, Wallpapers & Ringtones ===")
     ip8_dmg = dmgs_dir / "ip8_os.dmg"
-    extract_zip_entry_progress(Path(args.ipsw_ip8), args.ip8_os, ip8_dmg, f"iPhone 8 RootFS ({args.ip8_os})")
+    extract_zip_entry_progress(Path(args.ipsw_ip8), args.ip8_os, ip8_dmg, f"{ip8_label} RootFS ({args.ip8_os})")
     ip8_img = ApfsImage(apfs_tool, ip8_dmg)
     ip8_inv_json = work / "ip8_inv.json"
     ip8_nodes = ip8_img.load_inventory(ip8_inv_json)
@@ -557,6 +598,8 @@ def main() -> int:
         "System/Library/PrivateFrameworks/ToneLibrary.framework/Vibrations/Synchronized/Reflection.plist",
         "System/Library/PrivateFrameworks/ToneKit.framework/TKRingtones.plist",
         "System/Library/LaunchDaemons/com.apple.jetsamproperties.D20.plist",
+        "System/Library/LaunchDaemons/com.apple.jetsamproperties.D21.plist",
+        "System/Library/PrivateFrameworks/Preferences.framework/iconCache@3x.artwork",
         "System/Library/xpc/launchd.plist",
         *build_health_support.HEALTH_IP8_RESOURCE_EXACT,
         *EXPLICIT_IP8_COPIES,
@@ -570,8 +613,14 @@ def main() -> int:
             ip8_subset.append(p)
         elif p.startswith(("System/Library/ProceduralWallpaper/", "System/Library/PrivateFrameworks/", "System/Library/Frameworks/")):
             bname = Path(p).name
-            if "~iphone" in p or "667h" in p or "568h" in p or "~iphone" in bname or "667h" in bname or "568h" in bname:
+            if "~iphone" in p or "667h" in p or "568h" in p or "736h" in p or "~iphone" in bname or "667h" in bname or "568h" in bname or "736h" in bname:
                 ip8_subset.append(p)
+            elif is_n66 and p.startswith("System/Library/PrivateFrameworks/MobileIcons.framework/") and "@3x" in bname:
+                ip8_subset.append(p)
+            elif is_n66 and p.startswith("System/Library/PrivateFrameworks/Settings/GeneralSettingsUI.framework/") and "@3x.png" in bname:
+                ip8_subset.append(p)
+        elif is_n66 and p.startswith("Library/Wallpaper/Collections/") and "414w-736h@3x" in p:
+            ip8_subset.append(p)
         elif p.endswith(".loctable") and p in r16_all_paths:
             ip8_subset.append(p)
     ip8_img.extract_subset(ip8_inv_json, ip8_subset, mnt_ip8)
@@ -657,6 +706,20 @@ def main() -> int:
         if src.exists() or src.is_symlink():
             merge_tree(src, stage_r16 / rel, overwrite=ovr)
 
+    if is_n66:
+        for rel_3x, ovr_3x in (
+            ("System/Library/PrivateFrameworks/Preferences.framework/iconCache@3x.artwork", True),
+            ("System/Library/PrivateFrameworks/MobileIcons.framework", True),
+            ("System/Library/PrivateFrameworks/Settings/GeneralSettingsUI.framework", True),
+            ("Library/Wallpaper/Collections", False),
+        ):
+            src_3x = mnt_ip8 / rel_3x
+            if src_3x.exists():
+                if rel_3x == "Library/Wallpaper/Collections":
+                    merge_tree(src_3x, stage_r16 / rel_3x, existing_files=r16_all_paths, base_rel=rel_3x, overwrite=False, symlink_paths=r16_symlinks)
+                else:
+                    merge_tree(src_3x, stage_r16 / rel_3x, overwrite=ovr_3x)
+
     for pf in (mnt_ip8 / "System/Library/CoreServices/SpringBoard.app").glob("DefaultIconState*iphone*.plist"):
         shutil.copy2(pf, stage_r16 / "System/Library/CoreServices/SpringBoard.app" / pf.name)
 
@@ -732,14 +795,16 @@ def main() -> int:
     if pruned_lt:
         print(f"  [+] Pruned {pruned_lt} unmodified iPad .loctable file(s) from overlay (preserving stock APFS inodes).")
 
-    print("  [*] Upgrading N71/N71m PosterKit jetsam limits (preserving clean iOS 16.7.16 Carrier Bundle signatures)...")
+    print(f"  [*] Upgrading {model_a}/{model_b} PosterKit jetsam limits (preserving clean iOS 16.7.16 Carrier Bundle signatures)...")
     cb_cn_iphone = stage_r16 / "System/Library/CountryBundles/iPhone"
     if not cb_cn_iphone.exists() and not cb_cn_iphone.is_symlink() and "System/Library/CountryBundles/iPhone" not in r16_all_paths:
         if "System/Library/CountryBundles/iPad" in r16_dirs or (stage_r16 / "System/Library/CountryBundles/iPad").is_dir():
             cb_cn_iphone.parent.mkdir(parents=True, exist_ok=True)
             os.symlink("iPad", cb_cn_iphone)
 
-    d20_p = mnt_ip8 / "System/Library/LaunchDaemons/com.apple.jetsamproperties.D20.plist"
+    d20_p = mnt_ip8 / f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{jetsam_donor_base}.plist"
+    if not d20_p.is_file():
+        d20_p = mnt_ip8 / "System/Library/LaunchDaemons/com.apple.jetsamproperties.D20.plist"
     j72_p = stage_r16 / "System/Library/LaunchDaemons/com.apple.jetsamproperties.J72t.plist"
     if d20_p.is_file():
         base_j = plistlib.loads(d20_p.read_bytes())
@@ -752,7 +817,7 @@ def main() -> int:
                 for k, v in j_ovr.items():
                     if k not in b_ovr:
                         b_ovr[k] = v
-        for model in ("N71", "N71m"):
+        for model in (model_a, model_b):
             jp = stage_r16 / f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{model}.plist"
             merged = plistlib.loads(plistlib.dumps(base_j, fmt=plistlib.FMT_BINARY))
             v4_m = merged.setdefault("Version4", {})
@@ -770,13 +835,13 @@ def main() -> int:
                             m_ovr[k] = entry
             jp.write_bytes(plistlib.dumps(merged, fmt=plistlib.FMT_BINARY))
             os.chmod(jp, 0o644)
-    print("[+] Upgraded N71/N71m jetsam plists to iOS 16.7.16 D20+J72t base")
+    print(f"[+] Upgraded {model_a}/{model_b} jetsam plists to iOS 16.7.16 {d20_p.stem.split('.')[-1]}+J72t base")
     subprocess.run(
         [
             args.venv_py,
             str(root_dir / "scripts/patch_jetsam_stability.py"),
-            str(stage_r16 / "System/Library/LaunchDaemons/com.apple.jetsamproperties.N71.plist"),
-            str(stage_r16 / "System/Library/LaunchDaemons/com.apple.jetsamproperties.N71m.plist"),
+            str(stage_r16 / f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{model_a}.plist"),
+            str(stage_r16 / f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{model_b}.plist"),
         ],
         check=True,
     )
@@ -916,7 +981,11 @@ def main() -> int:
         va_ent_bytes = extract_entitlements_ldid(ldid_bin, va_path)
         va_pat = work / "VirtualAudio.patched"
         shutil.copy2(va_path, va_pat)
-        subprocess.run([args.venv_py, str(root_dir / "scripts/patch_virtualaudio_vspd.py"), str(va_pat)], check=True)
+        va_cmd = [args.venv_py, str(root_dir / "scripts/patch_virtualaudio_vspd.py")]
+        if is_n66:
+            va_cmd.append("--n66-haptics")
+        va_cmd.append(str(va_pat))
+        subprocess.run(va_cmd, check=True)
         va_ent = work / "VirtualAudio.ent.plist"
         if va_ent_bytes:
             va_ent.write_bytes(va_ent_bytes)
@@ -940,6 +1009,23 @@ def main() -> int:
         subprocess.run([args.venv_py, str(root_dir / "scripts/patch_watchdogd.py"), "--in", str(wd_path), "--out", str(wd_pat)], check=True)
         shutil.move(str(wd_pat), str(wd_path))
         os.chmod(wd_path, 0o755)
+
+    if is_n66:
+        clm_path = stage_r16 / "System/Library/DataClassMigrators/CoreLocationMigrator.migrator/CoreLocationMigrator"
+        if clm_path.is_file():
+            print("  [*] Patching CoreLocationMigrator (CLCompassDatabaseSilo deadlock fix for n66)...")
+            shutil.copy2(clm_path, stage_r16 / "usr/local/share/backups/CoreLocationMigrator.orig")
+            clm_ent_bytes = extract_entitlements_ldid(ldid_bin, clm_path)
+            clm_pat = work / "CoreLocationMigrator.patched"
+            shutil.copy2(clm_path, clm_pat)
+            subprocess.run([args.venv_py, str(root_dir / "scripts/patch_clmigrator_n66.py"), str(clm_pat)], check=True)
+            clm_ent = work / "CoreLocationMigrator.ent.plist"
+            if clm_ent_bytes:
+                clm_ent.write_bytes(clm_ent_bytes)
+            sign_with_ldid(ldid_bin, clm_pat, "com.apple.locationd.migrator", clm_ent if clm_ent_bytes else None)
+            clm_ent.unlink(missing_ok=True)
+            shutil.move(str(clm_pat), str(clm_path))
+            os.chmod(clm_path, 0o755)
 
     bs_zst = procursus_dir / "bootstrap-iphoneos-arm64.tar.zst"
     has_procursus = False
@@ -1159,8 +1245,8 @@ def main() -> int:
 
     if "System/Library/Caches/com.apple.dyld" not in r16_all_paths:
         apfs_symlink("/System/Library/Caches/com.apple.dyld", "../../Cryptexes/OS/System/Library/Caches/com.apple.dyld")
-    if "Library/Audio/Tunings/N71m" not in r16_all_paths:
-        apfs_symlink("/Library/Audio/Tunings/N71m", "N71")
+    if f"Library/Audio/Tunings/{model_b}" not in r16_all_paths:
+        apfs_symlink(f"/Library/Audio/Tunings/{model_b}", model_a)
     if "System/Library/Fonts/CoreAddition/AppleColorEmoji-160px.ttc" in r16_all_paths and "System/Library/Fonts/Core/AppleColorEmoji.ttc" not in r16_all_paths:
         apfs_symlink("/System/Library/Fonts/Core/AppleColorEmoji.ttc", "../CoreAddition/AppleColorEmoji-160px.ttc")
 
@@ -1189,8 +1275,8 @@ def main() -> int:
     print("  [*] Verifying APFS filesystem integrity...")
     r16_img.run("verify", check=True)
 
-    out_dmg = hybrid_dir / "098-68805-067.dmg"
-    out_tmp = hybrid_dir / "098-68805-067.dmg.tmp"
+    out_dmg = hybrid_dir / os_dmg_name
+    out_tmp = hybrid_dir / f"{os_dmg_name}.tmp"
     out_tmp.unlink(missing_ok=True)
     print(f"  [*] Compressing Hybrid RootFS to UDZO DMG (writing to {out_tmp})...")
     r16_img.run("dmg", str(out_tmp), "-c", "zlib", check=True)

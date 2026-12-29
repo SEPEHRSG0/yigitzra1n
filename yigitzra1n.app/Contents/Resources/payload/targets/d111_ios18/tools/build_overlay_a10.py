@@ -313,14 +313,19 @@ ROOT18_FILES = [
 def main():
     global F15_DIR, OUT_TAR, MODEL_DIR, MODEL_UPPER
     ap = argparse.ArgumentParser()
-    ap.add_argument("--board", default="d111ap", choices=["d111ap", "d101ap"])
+    ap.add_argument("--board", default="d111ap", choices=["d111ap", "d101ap", "d11ap", "d10ap"])
     args = ap.parse_args()
-    is_d101 = (args.board == "d101ap")
-    MODEL_DIR = "D101" if is_d101 else "D111"
-    MODEL_UPPER = "D101AP" if is_d101 else "D111AP"
-    F15_DIR = os.path.join(DEPS_DIR, "15files_d101" if is_d101 else "15files", "files")
-    OUT_TAR = os.path.join(V5_ROOT, "build", "d111_ios18", "ygr_overlay_d101.tar" if is_d101 else "ygr_overlay_d111.tar")
-    dev_label = "iPhone 7 (D101AP)" if is_d101 else "iPhone 7 Plus (D111AP)"
+    is_small = args.board in ("d101ap", "d10ap")
+    is_qc = args.board in ("d11ap", "d10ap")
+    model_map = {
+        "d111ap": ("D111", "D111AP", "ygr_overlay_d111.tar", "iPhone 7 Plus (D111AP)"),
+        "d101ap": ("D101", "D101AP", "ygr_overlay_d101.tar", "iPhone 7 (D101AP)"),
+        "d11ap":  ("D11",  "D11AP",  "ygr_overlay_d11.tar",  "iPhone 7 Plus Qualcomm (D11AP)"),
+        "d10ap":  ("D10",  "D10AP",  "ygr_overlay_d10.tar",  "iPhone 7 Qualcomm (D10AP)"),
+    }
+    MODEL_DIR, MODEL_UPPER, out_name, dev_label = model_map[args.board]
+    F15_DIR = os.path.join(DEPS_DIR, "15files_d101" if is_small else "15files", "files")
+    OUT_TAR = os.path.join(V5_ROOT, "build", "d111_ios18", out_name)
 
     assert os.path.exists(ROOT_DMG), f"Missing {ROOT_DMG}"
     assert os.path.isdir(F15_DIR), f"Missing {F15_DIR}"
@@ -525,7 +530,7 @@ def main():
                 dst = os.path.join(stage, "System/Library/PrivateFrameworks/ProgressUI.framework", os.path.basename(logo))
                 if not os.path.exists(dst):
                     copy_any(logo, dst)
-            if not is_d101:
+            if not is_small:
                 for wdir in glob.glob(os.path.join(stage, "Library/Wallpaper/Collections/*~iphone.wallpaperCollection/Wallpapers/*-375w-667h@2x~iphone.wallpaper")):
                     dst_w = wdir.replace("375w-667h@2x~iphone", "414w-736h@3x~iphone")
                     if not os.path.exists(dst_w):
@@ -566,7 +571,8 @@ def main():
                     shutil.rmtree(ctry_dst)
                 os.symlink("iPad", ctry_dst)
                 print("  [!] SE 2 CountryBundles/iPhone unavailable; fell back to iPad symlink")
-            stage_intel_carrier_files(os.path.join(F15_DIR, "System/Library/Carrier Bundles/iPhone"), stage)
+            if not is_qc:
+                stage_intel_carrier_files(os.path.join(F15_DIR, "System/Library/Carrier Bundles/iPhone"), stage)
 
             loc_merged, loc_copied, loc_assets = resources.stage_iphone_loctables(mnt, SE2_DIR, stage)
             print(f"  [+] Staged iPhone loctables: merged={loc_merged}, copied={loc_copied}, assets={loc_assets}")

@@ -36,7 +36,10 @@
   let logExpanded = false;
   try { selectedTarget = localStorage.getItem("yigitz_gui_target") || "auto"; } catch {}
 
-  const KNOWN_TARGETS = new Set(["n71_ios16", "d111_ios18", "d101_ios18"]);
+  const KNOWN_TARGETS = new Set(["n71_ios16", "n66_ios16", "d111_ios18", "d101_ios18", "d11_ios18", "d10_ios18"]);
+  let lastDevPollSeq = -1;
+  let devicePollInFlight = false;
+  let statusPollInFlight = false;
 
   const effectiveTarget = () => {
     if (KNOWN_TARGETS.has(selectedTarget)) return selectedTarget;
@@ -47,25 +50,42 @@
     if (KNOWN_TARGETS.has(lastDetectedTarget)) {
       return lastDetectedTarget;
     }
+    if (wsStatus && wsStatus.prepare_ready_a9_n66 && !wsStatus.prepare_ready_a9 && !wsStatus.prepare_ready_a10 && !wsStatus.prepare_ready_a10_d101 && !wsStatus.prepare_ready_a10_d11 && !wsStatus.prepare_ready_a10_d10) {
+      return "n66_ios16";
+    }
     if (wsStatus && wsStatus.prepare_ready_a10 && !wsStatus.prepare_ready_a9) {
       return "d111_ios18";
     }
     if (wsStatus && wsStatus.prepare_ready_a10_d101 && !wsStatus.prepare_ready_a9) {
       return "d101_ios18";
     }
+    if (wsStatus && wsStatus.prepare_ready_a10_d11 && !wsStatus.prepare_ready_a9) {
+      return "d11_ios18";
+    }
+    if (wsStatus && wsStatus.prepare_ready_a10_d10 && !wsStatus.prepare_ready_a9) {
+      return "d10_ios18";
+    }
     return "n71_ios16";
   };
 
   const isA10Target = () => {
     const t = effectiveTarget();
-    return t === "d111_ios18" || t === "d101_ios18";
+    return t === "d111_ios18" || t === "d101_ios18" || t === "d11_ios18" || t === "d10_ios18";
   };
+  const isN66Target = () => effectiveTarget() === "n66_ios16";
   const isD101Target = () => effectiveTarget() === "d101_ios18";
+  const isQualcommA10Target = () => {
+    const t = effectiveTarget();
+    return t === "d11_ios18" || t === "d10_ios18";
+  };
   const secBtnLabel = () => (isA10Target() ? "VOLUME DOWN" : "HOME");
   const targetDeviceName = () => {
     const t = effectiveTarget();
-    if (t === "d101_ios18") return "iPhone 7 (Experimental)";
-    if (t === "d111_ios18") return "iPhone 7 Plus";
+    if (t === "d101_ios18") return "iPhone 7 · Intel (Experimental)";
+    if (t === "d111_ios18") return "iPhone 7 Plus · Intel";
+    if (t === "d10_ios18") return "iPhone 7 · Qualcomm (Experimental)";
+    if (t === "d11_ios18") return "iPhone 7 Plus · Qualcomm (Experimental)";
+    if (t === "n66_ios16") return "iPhone 6s Plus";
     return "iPhone 6s";
   };
 
@@ -344,16 +364,41 @@
     });
   }
 
+  const targetPrepReady = () => {
+    if (!wsStatus) return false;
+    const t = effectiveTarget();
+    if (t === "d111_ios18") return Boolean(wsStatus.prepare_ready_a10);
+    if (t === "d101_ios18") return Boolean(wsStatus.prepare_ready_a10_d101);
+    if (t === "d11_ios18") return Boolean(wsStatus.prepare_ready_a10_d11);
+    if (t === "d10_ios18") return Boolean(wsStatus.prepare_ready_a10_d10);
+    if (t === "n66_ios16") return Boolean(wsStatus.prepare_ready_a9_n66);
+    return Boolean(wsStatus.prepare_ready_a9);
+  };
+
+  const targetBundleReady = () => {
+    if (!wsStatus) return false;
+    const t = effectiveTarget();
+    if (t === "d111_ios18") return Boolean(wsStatus.has_a10_bundle_d111);
+    if (t === "d101_ios18") return Boolean(wsStatus.has_a10_bundle_d101);
+    if (t === "d11_ios18") return Boolean(wsStatus.has_a10_bundle_d11);
+    if (t === "d10_ios18") return Boolean(wsStatus.has_a10_bundle_d10);
+    return Boolean(wsStatus.has_boot_block);
+  };
+
   const syncTargetUI = () => {
+    const t = effectiveTarget();
     const a10 = isA10Target();
     const sec = secBtnLabel();
     const devNm = targetDeviceName();
     const fTgt = document.getElementById("fact-target");
     const heroTitle = document.getElementById("hero-device-title");
     const heroIos = document.getElementById("hero-ios-ver");
-    const baseLbl = isD101Target()
-      ? "iPhone 7 (Exp.)"
-      : (a10 ? "iPhone 7 Plus" : "iPhone 6s");
+    const baseLbl = t === "d101_ios18" ? "iPhone 7 Intel (Exp.)"
+      : t === "d111_ios18" ? "iPhone 7 Plus Intel"
+      : t === "d10_ios18" ? "iPhone 7 QCOM (Exp.)"
+      : t === "d11_ios18" ? "iPhone 7 Plus QCOM (Exp.)"
+      : t === "n66_ios16" ? "iPhone 6s Plus"
+      : "iPhone 6s";
     const iosLbl = a10 ? "iOS 18.7.12" : "iOS 16.7.16";
     if (fTgt) {
       fTgt.textContent = selectedTarget === "auto" ? `${baseLbl} (auto)` : baseLbl;
@@ -365,20 +410,22 @@
     const dBoot = document.getElementById("desc-boot");
     if (dPrep) {
       dPrep.textContent = a10
-        ? `Download files and build iOS 18.7.12 images for ${devNm}.`
-        : "Download IPSWs and build iOS 16.7.16 images for iPhone 6s.";
+        ? `Download live Apple IPSWs and build iOS 18.7.12 images for ${devNm}.`
+        : `Download IPSWs and build iOS 16.7.16 images for ${devNm}.`;
     }
     if (dInst) {
       dInst.textContent = a10
-        ? (isD101Target()
-            ? "Experimental Intel iPhone 7 (D101AP) install via DFU. Requires stock iOS 15.8.8."
-            : "Install iOS 18.7.12 via DFU. Requires stock iOS 15.8.8.")
-        : "Install iOS 16.7.16 via DFU and save boot block. Requires stock iOS 15.8.8.";
+        ? (isQualcommA10Target()
+            ? `Experimental Qualcomm ${devNm.replace(" (Experimental)", "")} install via DFU (untested on live hardware). Requires stock iOS 15.8.8.`
+            : (isD101Target()
+                ? "Experimental Intel iPhone 7 (D101AP) install via DFU. Requires stock iOS 15.8.8."
+                : "Install iOS 18.7.12 via DFU. Requires stock iOS 15.8.8."))
+        : `Install iOS 16.7.16 on ${devNm} (TSMC & Samsung) via DFU and save boot block. Requires stock iOS 15.8.8.`;
     }
     if (dBoot) {
       dBoot.textContent = a10
         ? `Tethered boot ${devNm} into iOS 18.7.12.`
-        : "Tethered boot iPhone 6s into iOS 16.7.16.";
+        : `Tethered boot ${devNm} into iOS 16.7.16.`;
     }
     const rowPatch = document.getElementById("row-patch");
     if (rowPatch) rowPatch.hidden = a10;
@@ -410,15 +457,10 @@
 
   const syncWorkflowGuide = () => {
     const a10 = isA10Target();
-    const d101 = isD101Target();
     const devNm = targetDeviceName();
-    const prepReady = wsStatus
-      ? (a10 ? Boolean(d101 ? wsStatus.prepare_ready_a10_d101 : wsStatus.prepare_ready_a10) : Boolean(wsStatus.prepare_ready_a9))
-      : false;
+    const prepReady = targetPrepReady();
     const step1DoneA10 = Boolean(a10 && wsStatus && wsStatus.install_state_a10);
-    const hasInstalledBundle = wsStatus
-      ? (a10 ? Boolean(d101 ? wsStatus.has_a10_bundle_d101 : wsStatus.has_a10_bundle_d111) : Boolean(wsStatus.has_boot_block))
-      : false;
+    const hasInstalledBundle = targetBundleReady();
     const iosVer = (devStatus && devStatus.connected && devStatus.ios_version) ? String(devStatus.ios_version) : "";
     const alreadyTargetIos = a10 ? iosVer.startsWith("18.") : iosVer.startsWith("16.");
     const installedReady = prepReady && !step1DoneA10 && (hasInstalledBundle || alreadyTargetIos);
@@ -479,14 +521,29 @@
     const s = String(line || "").trim();
     if (!s) return;
 
-    if (s.includes("iPhone 7 (Experimental)") || s.includes("D101AP")) {
+    if (s.includes("D10AP") || s.includes("iPhone 7 (Qualcomm")) {
+      if (lastDetectedTarget !== "d10_ios18") {
+        lastDetectedTarget = "d10_ios18";
+        syncTargetUI();
+      }
+    } else if (s.includes("D11AP") || s.includes("iPhone 7 Plus (Qualcomm")) {
+      if (lastDetectedTarget !== "d11_ios18") {
+        lastDetectedTarget = "d11_ios18";
+        syncTargetUI();
+      }
+    } else if (s.includes("iPhone 7 (Experimental)") || s.includes("D101AP")) {
       if (lastDetectedTarget !== "d101_ios18") {
         lastDetectedTarget = "d101_ios18";
         syncTargetUI();
       }
-    } else if (s.includes("iPhone 7 Plus") || (s.includes("VOLUME DOWN") && lastDetectedTarget !== "d101_ios18")) {
+    } else if (s.includes("iPhone 7 Plus") || (s.includes("VOLUME DOWN") && !isA10Target())) {
       if (lastDetectedTarget !== "d111_ios18") {
         lastDetectedTarget = "d111_ios18";
+        syncTargetUI();
+      }
+    } else if (s.includes("iPhone 6s Plus") || s.includes("N66AP") || s.includes("N66mAP")) {
+      if (lastDetectedTarget !== "n66_ios16") {
+        lastDetectedTarget = "n66_ios16";
         syncTargetUI();
       }
     } else if (s.includes("iPhone 6s") && s.includes("HOME")) {
@@ -497,6 +554,7 @@
     }
 
     if (s.includes("Waiting for DFU") || s.includes("press [Enter] for Guided DFU")) {
+      if (scriptWaitingDfu || scriptInDfuCountdown) return;
       stopManualDfu();
       scriptWaitingDfu = true;
       scriptInDfuCountdown = false;
@@ -604,7 +662,7 @@
     stopManualDfu();
     dfuStartBtn.disabled = true;
     dfuResetBtn.disabled = false;
-    const manualInRecovery = Boolean(lastDevice && lastDevice.mode === "Recovery");
+    const manualInRecovery = Boolean(devStatus && devStatus.connected && devStatus.mode === "Recovery");
     let manualRebootSent = false;
     dfuSyncState.textContent = manualInRecovery ? "Manual timer (auto-reboot)" : "Manual timer";
     const t0 = performance.now();
@@ -620,7 +678,13 @@
       } else if (sec < 7) {
         if (manualInRecovery && !manualRebootSent && sec >= 5.0) {
           manualRebootSent = true;
-          api("/api/dfu_reboot", { method: "POST", body: "{}" }).catch(() => {});
+          api("/api/dfu_reboot", { method: "POST", body: "{}" })
+            .then((res) => {
+              if (!res.ok) {
+                dfuSyncState.textContent = `Reboot failed: ${(res.data && res.data.error) || "check USB"}`;
+              }
+            })
+            .catch(() => {});
         }
         setDfuPins(true, true);
         dfuTitle.textContent = `Hold POWER + ${btn2} (4s)`;
@@ -762,9 +826,15 @@
         }
       }
       if (cmd === "install") {
-        const label = tgt === "d101_ios18"
-          ? "iPhone 7 (iOS 18.7.12 · Experimental, Intel D101AP only)"
-          : (tgt === "d111_ios18" ? "iPhone 7 Plus (iOS 18.7.12)" : "iPhone 6s (iOS 16.7.16)");
+        const labelMap = {
+          d101_ios18: "iPhone 7 Intel (iOS 18.7.12 · Experimental, D101AP)",
+          d111_ios18: "iPhone 7 Plus Intel (iOS 18.7.12, D111AP)",
+          d10_ios18: "iPhone 7 Qualcomm (iOS 18.7.12 · Experimental / untested hardware, D10AP)",
+          d11_ios18: "iPhone 7 Plus Qualcomm (iOS 18.7.12 · Experimental / untested hardware, D11AP)",
+          n66_ios16: "iPhone 6s Plus (iOS 16.7.16, TSMC & Samsung)",
+          n71_ios16: "iPhone 6s (iOS 16.7.16, TSMC & Samsung)",
+        };
+        const label = labelMap[tgt] || "iPhone 6s (iOS 16.7.16)";
         if (!confirm(`Install ${label}? This will erase user data on the connected device.`)) {
           return;
         }
@@ -833,51 +903,58 @@
   });
 
   const refreshStatus = async () => {
-    const r = await api("/api/status");
-    if (!r.ok) return;
-    wsStatus = r.data;
-    document.getElementById("app-ver").textContent = `v${wsStatus.version || "3.0"}`;
-    document.getElementById("app-plat").textContent = `${wsStatus.platform} ${wsStatus.arch}`;
+    if (statusPollInFlight) return;
+    statusPollInFlight = true;
+    try {
+      const r = await api("/api/status");
+      if (!r.ok) return;
+      wsStatus = r.data;
+      document.getElementById("app-ver").textContent = `v${wsStatus.version || "6.0.0"}`;
+      document.getElementById("app-plat").textContent = `${wsStatus.platform} ${wsStatus.arch}`;
 
-    const a10 = isA10Target();
-    const a10Ready = isD101Target() ? Boolean(wsStatus.prepare_ready_a10_d101) : Boolean(wsStatus.prepare_ready_a10);
-    const prepReady = a10 ? a10Ready : Boolean(wsStatus.prepare_ready_a9);
-    const fIpsw = document.getElementById("fact-ipsw");
-    fIpsw.textContent = a10
-      ? (a10Ready ? "Ready" : "Run Prepare")
-      : (wsStatus.ipsw_ready ? `Ready (${wsStatus.ipsw_count}/3)` : `${wsStatus.ipsw_count}/3`);
-    fIpsw.className = (a10 ? a10Ready : wsStatus.ipsw_ready) ? "ok" : "warn";
+      const a10 = isA10Target();
+      const prepReady = targetPrepReady();
+      const fIpsw = document.getElementById("fact-ipsw");
+      fIpsw.textContent = a10
+        ? (prepReady ? "Ready" : "Run Prepare")
+        : (wsStatus.ipsw_ready ? `Ready (${wsStatus.ipsw_count}/3)` : `${wsStatus.ipsw_count}/3`);
+      fIpsw.className = (a10 ? prepReady : wsStatus.ipsw_ready) ? "ok" : "warn";
 
-    const fPrep = document.getElementById("fact-prep");
-    fPrep.textContent = prepReady ? "Built" : "Not built";
-    fPrep.className = prepReady ? "ok" : "warn";
+      const fPrep = document.getElementById("fact-prep");
+      fPrep.textContent = prepReady ? "Built" : "Not built";
+      fPrep.className = prepReady ? "ok" : "warn";
 
-    const fBlk = document.getElementById("fact-block");
-    fBlk.textContent = a10
-      ? (a10Ready ? "Ready" : "Not built")
-      : (wsStatus.has_boot_block ? `Saved (${wsStatus.boot_blocks.length})` : "None");
-    fBlk.className = (a10 ? a10Ready : wsStatus.has_boot_block) ? "ok" : "";
-    syncTargetUI();
+      const fBlk = document.getElementById("fact-block");
+      fBlk.textContent = a10
+        ? (prepReady ? "Ready" : "Not built")
+        : (wsStatus.has_boot_block ? `Saved (${wsStatus.boot_blocks.length})` : "None");
+      fBlk.className = (a10 ? prepReady : wsStatus.has_boot_block) ? "ok" : "";
+      syncTargetUI();
 
-    document.getElementById("fact-stage").textContent = (a10 ? wsStatus.install_state_a10 : wsStatus.install_state) || "Idle";
-    renderClientIds(wsStatus.client_id || "");
+      document.getElementById("fact-stage").textContent = (a10 ? wsStatus.install_state_a10 : wsStatus.install_state) || "Idle";
+      renderClientIds(wsStatus.client_id || "");
 
-    if (wsStatus.running_cmd && !runningCmd) {
-      runningCmd = wsStatus.running_cmd;
-      document.getElementById("con-status").textContent = `Running: yigitzra1n ${runningCmd}`;
-      syncRunUI();
+      if (wsStatus.running_cmd && !runningCmd) {
+        runningCmd = wsStatus.running_cmd;
+        document.getElementById("con-status").textContent = `Running: yigitzra1n ${runningCmd}`;
+        syncRunUI();
+      }
+      updateMsgHeader();
+    } finally {
+      statusPollInFlight = false;
     }
-    updateMsgHeader();
   };
 
-  const refreshDevice = async () => {
-    if (runningCmd) return;
-    const r = await api("/api/device");
-    if (!r.ok) return;
-    devStatus = r.data;
+  const applyDeviceSnapshot = (snap) => {
+    if (!snap || typeof snap !== "object") return;
+    if (typeof snap.poll_seq === "number" && snap.poll_seq < lastDevPollSeq) return;
+    if (typeof snap.poll_seq === "number") lastDevPollSeq = snap.poll_seq;
+    devStatus = snap;
     const mode = devStatus.mode || "No device";
     const low = mode.toLowerCase();
-    const state = !devStatus.connected ? "disconnected" : (low.includes("dfu") ? "dfu" : (low.includes("recovery") ? "recovery" : "normal"));
+    const state = !devStatus.connected
+      ? "disconnected"
+      : (low.includes("dfu") || low.includes("pongo") ? "dfu" : (low.includes("recovery") ? "recovery" : "normal"));
     const pill = document.getElementById("dev-status");
     pill.dataset.state = state;
 
@@ -885,22 +962,36 @@
     if (devStatus.board) parts.push(devStatus.board);
     else if (devStatus.cpid) parts.push(devStatus.cpid);
     if (devStatus.ios_version) parts.push(`iOS ${devStatus.ios_version}`);
-    pill.textContent = parts.join(" · ");
+    pill.textContent = parts.join(" ");
 
     const fDev = document.getElementById("fact-device");
-    fDev.textContent = devStatus.connected ? parts.join(" · ") : "Not connected";
+    fDev.textContent = devStatus.connected ? parts.join(" ") : "Not connected";
     fDev.className = state === "dfu" ? "ok" : "";
 
     document.getElementById("dfu-live-mode").textContent = pill.textContent;
-    if (state === "dfu" && manualDfuTimer) {
+    if (state === "dfu" && (manualDfuTimer || scriptWaitingDfu)) {
       stopManualDfu();
-      dfuTitle.textContent = "DFU Mode Detected";
+      scriptWaitingDfu = false;
+      scriptInDfuCountdown = false;
+      dfuTitle.textContent = low.includes("pongo") ? "PongoOS Connected" : "DFU Mode Detected";
       dfuDesc.textContent = "Release all buttons.";
       dfuCount.textContent = "OK";
       dfuBar.style.width = "100%";
+      setDfuPins(false, false);
     }
     syncTargetUI();
     syncCrashDrawer(false);
+  };
+
+  const refreshDevice = async () => {
+    if (devicePollInFlight) return;
+    devicePollInFlight = true;
+    try {
+      const r = await api("/api/device");
+      if (r.ok) applyDeviceSnapshot(r.data);
+    } finally {
+      devicePollInFlight = false;
+    }
   };
 
   document.getElementById("btn-refresh").addEventListener("click", () => {
@@ -915,7 +1006,8 @@
       knownClientId = cidInput;
     }
     const realId = knownClientId || (wsStatus && wsStatus.client_id) || "";
-    const display = realId ? (idRevealed ? realId : "••••••••") : "-";
+    const maskedId = realId.length > 5 ? `${realId.slice(0, 5)}•••••` : realId;
+    const display = realId ? (idRevealed ? realId : maskedId) : "-";
     ["fact-client-id", "msg-id-value", "forum-id-value"].forEach((elId) => {
       const node = document.getElementById(elId);
       if (!node) return;
@@ -1227,14 +1319,14 @@
   });
 
   const loadBroadcastNotifications = async () => {
-    const dev = lastDevice || {};
-    const tgt = (wsStatus && wsStatus.target) || "";
-    const board = dev.hardware_model || (tgt === "d111_ios18" ? "D111AP" : tgt === "d101_ios18" ? "D101AP" : "N71AP");
+    const dev = devStatus || {};
+    const tgt = effectiveTarget();
+    const board = dev.board || (tgt === "d111_ios18" ? "D111AP" : tgt === "d101_ios18" ? "D101AP" : tgt === "d11_ios18" ? "D11AP" : tgt === "d10_ios18" ? "D10AP" : tgt === "n66_ios16" ? "N66AP" : "N71AP");
     const r = await api("/api/notifications", {
       method: "POST",
       body: JSON.stringify({
         board,
-        product_type: dev.product_type || "",
+        product_type: dev.product || "",
         ios_version: dev.ios_version || "",
       }),
     });
@@ -1538,6 +1630,7 @@
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.type === "sync") {
+        if (msg.device) applyDeviceSnapshot(msg.device);
         if (Array.isArray(msg.entries)) {
           activeRunId = msg.run_id || activeRunId;
           logLines = msg.entries.slice(-1500).map(normalizeEntry);
@@ -1549,6 +1642,8 @@
           liveLine = typeof msg.live === "string" ? msg.live : null;
           renderConsole();
         }
+      } else if (msg.type === "device") {
+        if (msg.device) applyDeviceSnapshot(msg.device);
       } else if (msg.type === "log") {
         const isErr = Boolean(msg.is_err);
         if (msg.partial) {
@@ -1561,7 +1656,7 @@
           if (logLines.length > 1500) logLines = logLines.slice(-1000);
         }
         renderConsole();
-        if (!isErr) parseScriptLineForDfu(msg.line);
+        parseScriptLineForDfu(msg.line);
       } else if (msg.type === "started") {
         if (msg.run_id && msg.run_id !== activeRunId) {
           activeRunId = msg.run_id;
@@ -1581,6 +1676,7 @@
         }
         liveLine = null;
         renderConsole();
+        stopManualDfu();
         runningCmd = "";
         scriptWaitingDfu = false;
         scriptInDfuCountdown = false;
@@ -1796,8 +1892,8 @@
   loadMessages(true);
   loadBroadcastNotifications();
   connectStream();
-  setInterval(refreshDevice, 2000);
-  setInterval(refreshStatus, 8000);
+  setInterval(refreshDevice, 5000);
+  setInterval(refreshStatus, 10000);
   setInterval(() => {
     if (activeTab !== "messages") loadMessages(true);
   }, 30000);

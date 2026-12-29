@@ -202,7 +202,7 @@ int main(int argc, char **argv) {
         if (page_target(u32(refs[i]), va_of(code, refs[i])) != globals) die("profile globals mismatch");
     }
 
-    enum { WORDS = 12 };
+    enum { WORDS = 19 };
     size_t cave = 0, run = 0;
     for (size_t q = (end + 3) & ~(size_t)3; q + 4 <= first; q += 4) {
         if (u32(q) == 0) run++;
@@ -212,28 +212,37 @@ int main(int argc, char **argv) {
             break;
         }
     }
-    if (!cave) die("no 48-byte zero executable header padding");
+    if (!cave) die("no 76-byte zero executable header padding");
 
     uint64_t cv = va_of(text, cave), sv = va_of(code, site), pv = va_of(code, prof);
     uint32_t stub[WORDS] = {
-        0xb94009c9u,
-        0x7100093fu,
-        0,
-        0xd28008e9u,
-        0xf2c009c9u,
-        0xeb09017fu,
-        0,
-        0xf2cda9c9u,
-        0xeb09017fu,
-        0,
-        0,
-        0
+        0xb94009c9u, /* ldr w9, [x14, #8] */
+        0x7100093fu, /* cmp w9, #2 */
+        0,           /* b.ne miss */
+        0xd28008e9u, /* movz x9, #71 (N71) */
+        0xf2c009c9u, /* movk x9, #'N', lsl #32 */
+        0xeb09017fu, /* cmp x11, x9 */
+        0,           /* b.eq j128 */
+        0xf2cda9c9u, /* movk x9, #0x6d4e ('N','m'), lsl #32 (N71m) */
+        0xeb09017fu, /* cmp x11, x9 */
+        0,           /* b.eq j128 */
+        0xd2800849u, /* movz x9, #66 (N66) */
+        0xf2c009c9u, /* movk x9, #'N', lsl #32 */
+        0xeb09017fu, /* cmp x11, x9 */
+        0,           /* b.eq j128 */
+        0xf2cda9c9u, /* movk x9, #0x6d4e ('N','m'), lsl #32 (N66m) */
+        0xeb09017fu, /* cmp x11, x9 */
+        0,           /* b.eq j128 */
+        0,           /* miss: adrp x9, globals */
+        0            /* b sv+4 */
     };
-    stub[2] = jump(cv + 8, cv + 40, 1);
+    stub[2] = jump(cv + 8, cv + 68, 1);
     stub[6] = jump(cv + 24, pv, 0);
     stub[9] = jump(cv + 36, pv, 0);
-    stub[10] = page_ins(9, cv + 40, globals);
-    stub[11] = jump(cv + 44, sv + 4, -1);
+    stub[13] = jump(cv + 52, pv, 0);
+    stub[16] = jump(cv + 64, pv, 0);
+    stub[17] = page_ins(9, cv + 68, globals);
+    stub[18] = jump(cv + 72, sv + 4, -1);
 
     for (size_t i = 0; i < WORDS; i++) put32(cave + i * 4, stub[i]);
     put32(site, jump(sv, cv, -1));
@@ -245,7 +254,7 @@ int main(int argc, char **argv) {
     }
     if (fwrite(b, 1, size, out) != size || fclose(out) != 0) die("write failed");
     free(b);
-    printf("[+] Patched RamDisk libTelephonyUtilDynamic.dylib: N71AP/N71mAP -> J128AP (product=38, radio=2/Mav13, vendor=1) [site=+0x%zx, stub=+0x%zx, j128=+0x%zx]\n",
+    printf("[+] Patched RamDisk libTelephonyUtilDynamic.dylib: N71/N71m/N66/N66m -> J128AP (product=38, radio=2/Mav13, vendor=1) [site=+0x%zx, stub=+0x%zx, j128=+0x%zx]\n",
            site, cave, prof);
     return 0;
 }

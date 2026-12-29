@@ -396,6 +396,7 @@ else
 fi
 
 CURRENT_STEP="20/20 yigitzra1n.app"
+LOCAL_PREBUILT_APP_ZIP="$ROOT_DIR/tools/prebuilt/yigitzra1n-app.zip"
 if [[ "$HOST_OS" == "Darwin" && "${YIGITZRA1N_FORCE_CLT_SDK:-0}" != "1" ]] && \
    is_up_to_date "$BUILD_DIR/yigitzra1n.app/yigitzra1n" "$ROOT_DIR/scripts/build_yigitzra1n_app.py" "$ROOT_DIR/VERSION" "$ROOT_DIR/src/yigitzra1n_app/"* && \
    [[ -x "$BUILD_DIR/yigitzra1n.app/yigitzra1n-helper" ]]; then
@@ -403,6 +404,27 @@ if [[ "$HOST_OS" == "Darwin" && "${YIGITZRA1N_FORCE_CLT_SDK:-0}" != "1" ]] && \
 elif [[ "$HOST_OS" == "Darwin" && "${YIGITZRA1N_FORCE_CLT_SDK:-0}" != "1" ]] && \
      python3 "$ROOT_DIR/scripts/build_yigitzra1n_app.py" --root "$ROOT_DIR" --out-app "$BUILD_DIR/yigitzra1n.app" --zip-out "$BUILD_DIR/yigitzra1n-app.zip" >/dev/null 2>&1; then
   echo "[20/20] Built yigitzra1n.app from source with Xcode iPhoneOS SDK"
+elif [[ -f "$LOCAL_PREBUILT_APP_ZIP" ]]; then
+  echo "[20/20] Using bundled prebuilt yigitzra1n.app ($LOCAL_PREBUILT_APP_ZIP)..."
+  python3 - "$LOCAL_PREBUILT_APP_ZIP" "$BUILD_DIR" <<'PY'
+import pathlib, shutil, sys, tempfile, zipfile
+zp = pathlib.Path(sys.argv[1])
+dst = pathlib.Path(sys.argv[2]) / "yigitzra1n.app"
+with tempfile.TemporaryDirectory() as td:
+    with zipfile.ZipFile(zp, "r") as zf:
+        zf.extractall(td)
+    src = pathlib.Path(td) / "yigitzra1n.app"
+    if not (src / "yigitzra1n").is_file() or not (src / "yigitzra1n-helper").is_file():
+        raise SystemExit("Invalid bundled yigitzra1n-app.zip")
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst)
+for name in ("yigitzra1n", "yigitzra1n-helper"):
+    p = dst / name
+    if p.is_file():
+        p.chmod(0o755)
+print(f"[+] Extracted bundled yigitzra1n.app -> {dst}")
+PY
 else
   echo "[20/20] Preparing yigitzra1n.app (checking GitHub Releases for latest prebuilt yigitzra1n-app.zip)..."
   python3 - "$BUILD_DIR" <<'PY' || echo "[!] Warning: could not fetch prebuilt yigitzra1n-app.zip (continuing with existing/none)"

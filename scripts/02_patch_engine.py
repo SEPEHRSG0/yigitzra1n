@@ -401,13 +401,55 @@ def build_local_api(ipsw_1588: Path, api_dir: Path) -> None:
     (dev_dir / "iPhone8,1").write_text(json.dumps(payload), encoding="utf-8")
     print(f"  [+] Local API ready: {dev_dir / 'iPhone8,1'} -> local_1588.ipsw ({fsize} B)")
 
+def build_local_api_n66(ipsw_6sp_1588: Path, api_dir: Path) -> None:
+    dev_dir = api_dir / "device"
+    dev_dir.mkdir(parents=True, exist_ok=True)
+
+    link_path = api_dir / "local_6sp_1588.ipsw"
+    if link_path.exists() or link_path.is_symlink():
+        link_path.unlink()
+    link_path.symlink_to(ipsw_6sp_1588.resolve())
+
+    fsize = ipsw_6sp_1588.stat().st_size
+    payload = {
+        "name": "iPhone 6s Plus",
+        "identifier": "iPhone8,2",
+        "boards": [
+            {"boardconfig": "N66AP", "platform": "s8000", "cpid": 32768, "bdid": 6},
+            {"boardconfig": "N66mAP", "platform": "s8003", "cpid": 32771, "bdid": 6},
+        ],
+        "boardconfig": "N66mAP",
+        "platform": "s8003",
+        "cpid": 32771,
+        "bdid": 6,
+        "firmwares": [
+            {
+                "identifier": "iPhone8,2",
+                "version": "15.8.8",
+                "buildid": "19H422",
+                "sha1sum": "e44b9964d6a1cdaf8f3ed5d1675959da806301cf",
+                "md5sum": "56c5b3f48a5b3cf83943126777f6794d",
+                "filesize": fsize,
+                "url": "http://127.0.0.1:8765/local_6sp_1588.ipsw",
+                "releasedate": "2025-10-01T00:00:00Z",
+                "uploaddate": "2025-10-01T00:00:00Z",
+                "signed": True,
+            }
+        ],
+    }
+    (dev_dir / "iPhone8,2").write_text(json.dumps(payload), encoding="utf-8")
+    print(f"  [+] Local API ready: {dev_dir / 'iPhone8,2'} -> local_6sp_1588.ipsw ({fsize} B)")
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--raw-dir", required=True, help="Extracted upstream runtime directory (.cache/engine/raw)")
     ap.add_argument("--out-dir", required=True, help="Output directory (build/engine)")
     ap.add_argument("--api-dir", required=True, help="Output local_api directory (build/local_api)")
-    ap.add_argument("--ipsw-1588", required=True, help="Path to stock iPhone 6s 15.8.8 IPSW")
+    ap.add_argument("--ipsw-1588", default="", help="Path to stock iPhone 6s 15.8.8 IPSW")
+    ap.add_argument("--ipsw-6sp-1588", default="", help="Path to stock iPhone 6s Plus 15.8.8 IPSW")
     args = ap.parse_args()
+    if not args.ipsw_1588 and not args.ipsw_6sp_1588:
+        ap.error("Provide --ipsw-1588 and/or --ipsw-6sp-1588")
 
     raw_dir = Path(args.raw_dir)
     out_dir = Path(args.out_dir)
@@ -526,7 +568,10 @@ def main() -> None:
         print("[*] Extracting embedded PongoOS modules...")
         extract_pongo_modules(bytes(buf_pongo[arm_off : arm_off + arm_sz]), mod_dir)
 
-    build_local_api(Path(args.ipsw_1588), Path(args.api_dir))
+    if args.ipsw_1588:
+        build_local_api(Path(args.ipsw_1588), Path(args.api_dir))
+    if args.ipsw_6sp_1588:
+        build_local_api_n66(Path(args.ipsw_6sp_1588), Path(args.api_dir))
     (out_dir / ".patch_rev").write_text("v6_sep_xfb\n", encoding="utf-8")
     print("[+] Engine & local API setup complete.")
 

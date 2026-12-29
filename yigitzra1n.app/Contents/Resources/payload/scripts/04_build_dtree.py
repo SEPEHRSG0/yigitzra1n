@@ -203,12 +203,21 @@ def build_dtree(raw15: bytes, raw16: bytes, board: str = "n71map", ramdisk_mode:
             if path == "/device-tree/defaults" and k == "sep-size":
                 continue
             if path == "/device-tree" and k == "target-sub-type":
-                sub = b"N71AP\x00" if board == "n71ap" else b"N71mAP\x00"
+                if board == "n66ap":
+                    sub = b"N66AP\x00"
+                elif board == "n66map":
+                    sub = b"N66mAP\x00"
+                elif board == "n71ap":
+                    sub = b"N71AP\x00"
+                else:
+                    sub = b"N71mAP\x00"
                 n15.props[k] = (sub, v[1])
             else:
                 n15.props[k] = v
 
-    root15.props["target-type"] = (b"J71s\x00" if board == "n71ap" else b"J71t\x00", 0)
+    is_n66 = board in ("n66ap", "n66map")
+    is_samsung = board in ("n71ap", "n66ap")
+    root15.props["target-type"] = (b"J71s\x00" if is_samsung else b"J71t\x00", 0)
 
     if "/device-tree/arm-io/apcie/pci-bridge2" in m15:
         m15["/device-tree/arm-io/apcie/pci-bridge2"].props["compatible"] = (b"apcie-bridge\x00", 0)
@@ -223,10 +232,16 @@ def build_dtree(raw15: bytes, raw16: bytes, board: str = "n71map", ramdisk_mode:
             bb_node.props["interrupts"] = (bb_node.props["interrupts"][0][:8], bb_node.props["interrupts"][1])
 
     disp = m15["/device-tree/arm-io/disp0"]
-    disp.props["display-timing-info"] = (
-        struct.pack("<8I", 750, 16, 16, 16, 1334, 16, 4, 16),
-        0,
-    )
+    if is_n66:
+        disp.props["display-timing-info"] = (
+            struct.pack("<8I", 1080, 16, 16, 16, 1920, 16, 4, 16),
+            0,
+        )
+    else:
+        disp.props["display-timing-info"] = (
+            struct.pack("<8I", 750, 16, 16, 16, 1334, 16, 4, 16),
+            0,
+        )
     mipi = m15["/device-tree/arm-io/mipi-dsim"]
     for sac_k in ("sac-enable", "function-saca", "function-saca_lpm"):
         mipi.props.pop(sac_k, None)
@@ -287,8 +302,11 @@ def build_dtree(raw15: bytes, raw16: bytes, board: str = "n71map", ramdisk_mode:
         m15["/device-tree/baseband"].props.pop("function-bb_usb_mux", None)
 
     mt = m15["/device-tree/arm-io/spi2/multi-touch"]
-    mt.props["compatible"] = (b"multi-touch,n71,2\x00multi-touch,j72\x00", mt.props["compatible"][1])
+    mt_compat = b"multi-touch,n66,2\x00" if is_n66 else b"multi-touch,n71,2\x00multi-touch,j72\x00"
+    mt.props["compatible"] = (mt_compat, mt.props["compatible"][1])
     mt.props["Placement"] = (struct.pack("<I", 1), 0)
+    if is_n66:
+        assert "function-power_ana" in mt.props, "N66 multi-touch function-power_ana missing (Chestnut rail)"
 
     chosen = m15["/device-tree/chosen"]
     chosen.props["nvram-bank-size"] = (struct.pack("<I", 0x2000), 0)
@@ -344,15 +362,15 @@ def write_dt_im4p(out_raw: bytes, out_path: Path, label: str) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ipsw-1588", required=True, help="Stock iPhone 6s 15.8.8 IPSW")
+    ap.add_argument("--ipsw-1588", required=True, help="Stock iPhone 6s / 6s Plus 15.8.8 IPSW")
     ap.add_argument("--ipsw-ipad5", required=True, help="Stock iPad 5 16.7.16 IPSW")
     ap.add_argument("--out", required=True, help="Output IM4P path (e.g. build/DeviceTree.n71map.im4p)")
     ap.add_argument("--out-ramdisk", default="", help="Optional Maintenance SSH RamDisk IM4P path (SEP/Effaceable enabled)")
-    ap.add_argument("--board", choices=["n71map", "n71ap"], default="n71map")
+    ap.add_argument("--board", choices=["n71map", "n71ap", "n66map", "n66ap"], default="n71map")
     args = ap.parse_args()
 
     dt15_member = f"Firmware/all_flash/DeviceTree.{args.board}.im4p"
-    dt16_member = "Firmware/all_flash/DeviceTree.j71sap.im4p" if args.board == "n71ap" else "Firmware/all_flash/DeviceTree.j71tap.im4p"
+    dt16_member = "Firmware/all_flash/DeviceTree.j71sap.im4p" if args.board in ("n71ap", "n66ap") else "Firmware/all_flash/DeviceTree.j71tap.im4p"
 
     print(f"[*] Extracting {dt15_member} and {dt16_member}...")
     raw15 = extract_dt_from_ipsw(Path(args.ipsw_1588), dt15_member)

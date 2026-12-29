@@ -121,19 +121,26 @@ def find_irecovery() -> str:
             return cand
     raise RuntimeError("irecovery not found")
 
+def _local_api_ipsw_spec() -> tuple[str, str]:
+    target_model = os.environ.get("YIGITZRA1N_TARGET_MODEL", "n71").strip().lower()
+    if target_model == "n66":
+        return ("local_6sp_1588.ipsw", "iPhone_5.5_15.8.8_*_Restore.ipsw")
+    return ("local_1588.ipsw", "iPhone_4.7_15.8.8_*_Restore.ipsw")
+
 def repair_local_api_if_needed() -> int:
     LOCAL_API_DIR.mkdir(parents=True, exist_ok=True)
-    link_path = LOCAL_API_DIR / "local_1588.ipsw"
+    link_name, ipsw_glob = _local_api_ipsw_spec()
+    link_path = LOCAL_API_DIR / link_name
     if not link_path.is_file():
         ipsw_dir = Path(os.environ.get("YIGITZRA1N_IPSW_DIR") or (ROOT_DIR / "ipsw"))
         matches = sorted(
-            [p for p in ipsw_dir.glob("iPhone_4.7_15.8.8_*_Restore.ipsw") if p.is_file()],
+            [p for p in ipsw_dir.glob(ipsw_glob) if p.is_file()],
             key=lambda x: x.stat().st_mtime,
             reverse=True,
         )
         if not matches:
             raise FileNotFoundError(
-                f"Missing {link_path} and no stock iOS 15.8.8 IPSW in {ipsw_dir}. Run './yigitzra1n.sh prepare' first."
+                f"Missing {link_path} and no stock iOS 15.8.8 IPSW ({ipsw_glob}) in {ipsw_dir}. Run './yigitzra1n.sh prepare' first."
             )
         if link_path.exists() or link_path.is_symlink():
             link_path.unlink()
@@ -141,8 +148,9 @@ def repair_local_api_if_needed() -> int:
     return link_path.stat().st_size
 
 def probe_local_server(expected_size: int) -> bool:
+    link_name, _ = _local_api_ipsw_spec()
     req = urllib.request.Request(
-        "http://127.0.0.1:8765/local_1588.ipsw",
+        f"http://127.0.0.1:8765/{link_name}",
         headers={"Range": "bytes=0-3"},
     )
     try:
@@ -330,21 +338,28 @@ def check_and_pwn_dfu(force: bool = False) -> None:
     ecid_dec = _parse_ecid_dec(ecid_raw)
     if ecid_dec:
         _DETECTED_ECID_DEC = ecid_dec
-    if ("cpid: 0x8003" in low or "cpid: 0x8000" in low) and bdid and bdid != "0x04":
+    target_model = os.environ.get("YIGITZRA1N_TARGET_MODEL", "n71").strip().lower()
+    expect_bdid = "0x06" if target_model == "n66" else "0x04"
+    if ("cpid: 0x8003" in low or "cpid: 0x8000" in low) and bdid and bdid != expect_bdid:
         if bdid == "0x06":
             raise RuntimeError(
-                "iPhone 6s Plus (BDID 0x06 / N66AP-N66mAP) is NOT supported yet; this build only targets 4.7-inch iPhone 6s (BDID 0x04)."
+                "iPhone 6s Plus (BDID 0x06 / N66AP-N66mAP) detected while target is iPhone 6s; re-run with '--target n66_ios16' (or '--target auto')."
+            )
+        if bdid == "0x04":
+            raise RuntimeError(
+                "iPhone 6s (BDID 0x04 / N71AP-N71mAP) detected while target is iPhone 6s Plus; re-run with '--target n71_ios16' (or '--target auto')."
             )
         if bdid == "0x02":
             raise RuntimeError(
-                "iPhone SE (1st gen / BDID 0x02) is NOT supported; this build only targets 4.7-inch iPhone 6s (BDID 0x04)."
+                "iPhone SE (1st gen / BDID 0x02) is NOT supported; supported A9 targets are iPhone 6s (0x04) and iPhone 6s Plus (0x06)."
             )
         raise RuntimeError(
-            f"Unsupported A9 board BDID {bdid}; expected iPhone 6s (BDID 0x04)."
+            f"Unsupported A9 board BDID {bdid}; expected {expect_bdid}."
         )
     if "cpid: 0x8000" in low:
+        board_label = "N66AP" if target_model == "n66" else "N71AP"
         print(
-            "[+] Samsung A9 (CPID 0x8000 / N71AP) detected.",
+            f"[+] Samsung A9 (CPID 0x8000 / {board_label}) detected.",
             flush=True,
         )
     if "pwnd: yolo" in low:
@@ -664,7 +679,9 @@ def main() -> None:
     if args.ipsw_dir:
         ipsw_dir = Path(args.ipsw_dir)
     else:
-        ipsw_dir = BUILD_DIR / ("ssh_ramdisk_ipsw" if args.ssh_ramdisk else "hybrid_ipsw")
+        target_model = os.environ.get("YIGITZRA1N_TARGET_MODEL", "n71").strip().lower()
+        base_build = (BUILD_DIR / "n66_ios16") if target_model == "n66" else BUILD_DIR
+        ipsw_dir = base_build / ("ssh_ramdisk_ipsw" if args.ssh_ramdisk else "hybrid_ipsw")
 
     is_verbose = args.verbose and not args.quiet
     default_args = DEFAULT_BOOTARGS_VERBOSE if is_verbose else DEFAULT_BOOTARGS_QUIET
@@ -716,15 +733,18 @@ def main() -> None:
             sep_img4_path = Path(args.sep_img4) if args.sep_img4 else _pick_device_file(img4_dir, ["*-signed-SEP.img4"], ecid_dec)
             sep_im4p_path = Path(args.sep_im4p) if args.sep_im4p else _pick_device_file(img4_dir, ["*-SEP.im4p"], ecid_dec)
             if not sep_im4p_path.is_file():
+                is_n66_target = os.environ.get("YIGITZRA1N_TARGET_MODEL", "n71").strip().lower() == "n66"
+                s_sam = "n66" if is_n66_target else "n71"
+                s_tsmc = "n66m" if is_n66_target else "n71m"
                 sep_order = (
                     (
-                        ipsw_dir / "Firmware/all_flash/sep-firmware.n71.RELEASE.im4p",
-                        ipsw_dir / "Firmware/all_flash/sep-firmware.n71m.RELEASE.im4p",
+                        ipsw_dir / f"Firmware/all_flash/sep-firmware.{s_sam}.RELEASE.im4p",
+                        ipsw_dir / f"Firmware/all_flash/sep-firmware.{s_tsmc}.RELEASE.im4p",
                     )
                     if is_samsung
                     else (
-                        ipsw_dir / "Firmware/all_flash/sep-firmware.n71m.RELEASE.im4p",
-                        ipsw_dir / "Firmware/all_flash/sep-firmware.n71.RELEASE.im4p",
+                        ipsw_dir / f"Firmware/all_flash/sep-firmware.{s_tsmc}.RELEASE.im4p",
+                        ipsw_dir / f"Firmware/all_flash/sep-firmware.{s_sam}.RELEASE.im4p",
                     )
                 )
                 for cand in sep_order:

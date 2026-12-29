@@ -891,7 +891,13 @@ static void gmr_handle_client(int cfd) {
     }
     if (strcmp(peer_path, "/Applications/Sileo.app/giveMeRoot") != 0 &&
         strcmp(peer_path, "/Applications/yigitzra1n.app/yigitzra1n-helper") != 0 &&
-        strcmp(peer_path, "/Applications/yigitzra1n.app.old/yigitzra1n-helper") != 0) {
+        strcmp(peer_path, "/Applications/yigitzra1n.app.old/yigitzra1n-helper") != 0 &&
+        strcmp(peer_path, "/Applications/yigitzra1n.app.new/yigitzra1n-helper") != 0 &&
+        strcmp(peer_path, "/private/Applications/yigitzra1n.app/yigitzra1n-helper") != 0 &&
+        strcmp(peer_path, "/private/Applications/yigitzra1n.app.old/yigitzra1n-helper") != 0 &&
+        strcmp(peer_path, "/private/Applications/yigitzra1n.app.new/yigitzra1n-helper") != 0 &&
+        strcmp(peer_path, "/var/jb/Applications/yigitzra1n.app/yigitzra1n-helper") != 0 &&
+        strcmp(peer_path, "/private/var/jb/Applications/yigitzra1n.app/yigitzra1n-helper") != 0) {
         close(cfd);
         return;
     }
@@ -1592,7 +1598,8 @@ int main(int argc, char **argv) {
     if (access(cfg_path, R_OK) != 0) {
         const char *cfg =
             "Port 22\n"
-            "ListenAddress 0.0.0.0\n"
+            "ListenAddress 127.0.0.1\n"
+            "ListenAddress ::1\n"
             "HostKey /var/jb/etc/ssh/ssh_host_rsa_key\n"
             "HostKey /var/jb/etc/ssh/ssh_host_ecdsa_key\n"
             "HostKey /var/jb/etc/ssh/ssh_host_ed25519_key\n"

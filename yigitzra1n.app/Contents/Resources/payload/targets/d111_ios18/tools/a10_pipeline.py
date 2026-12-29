@@ -132,35 +132,77 @@ def print_banner(title: str) -> None:
     print("======================================================================")
 
 def board_meta(board: str) -> dict[str, str]:
-    if board == "d101ap":
-        return {
+    table = {
+        "d101ap": {
             "board": "d101ap",
             "board_upper": "D101AP",
-            "name": "iPhone 7 (Experimental)",
+            "target_id": "d101_ios18",
+            "name": "iPhone 7 Intel (Experimental)",
             "short_name": "iPhone 7",
             "family": "d10",
+            "is_qc": "",
             "manifest": "BuildManifest_iphone7_15.8.8.plist",
             "dt_in": "DeviceTree_d101ap_15.8.8.im4p",
             "dt_out": "DeviceTree_d101ap_18.bin",
+            "kc_im4p": "kernelcache_d111_18.7.12.im4p",
             "llb_in": "LLB.d10.im4p",
             "llb_out": "llb_d10.bin",
             "f15_dir": "15files_d101",
             "overlay": "ygr_overlay_d101.tar",
-        }
-    return {
-        "board": "d111ap",
-        "board_upper": "D111AP",
-        "name": "iPhone 7 Plus",
-        "short_name": "iPhone 7 Plus",
-        "family": "d11",
-        "manifest": "BuildManifest_iphone7p_15.8.8.plist",
-        "dt_in": "DeviceTree_d111ap_15.8.8.im4p",
-        "dt_out": "DeviceTree_d111ap_18.bin",
-        "llb_in": "LLB.d11.im4p",
-        "llb_out": "llb_d11.bin",
-        "f15_dir": "15files",
-        "overlay": "ygr_overlay_d111.tar",
+        },
+        "d11ap": {
+            "board": "d11ap",
+            "board_upper": "D11AP",
+            "target_id": "d11_ios18",
+            "name": "iPhone 7 Plus Qualcomm (Experimental)",
+            "short_name": "iPhone 7 Plus",
+            "family": "d11",
+            "is_qc": "1",
+            "manifest": "BuildManifest_iphone7p_15.8.8.plist",
+            "dt_in": "DeviceTree_d11ap_15.8.8.im4p",
+            "dt_out": "DeviceTree_d11ap_18.bin",
+            "kc_im4p": "kernelcache_d11_qc_18.7.12.im4p",
+            "llb_in": "LLB.d11.im4p",
+            "llb_out": "llb_d11.bin",
+            "f15_dir": "15files",
+            "overlay": "ygr_overlay_d11.tar",
+        },
+        "d10ap": {
+            "board": "d10ap",
+            "board_upper": "D10AP",
+            "target_id": "d10_ios18",
+            "name": "iPhone 7 Qualcomm (Experimental)",
+            "short_name": "iPhone 7",
+            "family": "d10",
+            "is_qc": "1",
+            "manifest": "BuildManifest_iphone7_15.8.8.plist",
+            "dt_in": "DeviceTree_d10ap_15.8.8.im4p",
+            "dt_out": "DeviceTree_d10ap_18.bin",
+            "kc_im4p": "kernelcache_d11_qc_18.7.12.im4p",
+            "llb_in": "LLB.d10.im4p",
+            "llb_out": "llb_d10.bin",
+            "f15_dir": "15files_d101",
+            "overlay": "ygr_overlay_d10.tar",
+        },
+        "d111ap": {
+            "board": "d111ap",
+            "board_upper": "D111AP",
+            "target_id": "d111_ios18",
+            "name": "iPhone 7 Plus",
+            "short_name": "iPhone 7 Plus",
+            "family": "d11",
+            "is_qc": "",
+            "manifest": "BuildManifest_iphone7p_15.8.8.plist",
+            "dt_in": "DeviceTree_d111ap_15.8.8.im4p",
+            "dt_out": "DeviceTree_d111ap_18.bin",
+            "kc_im4p": "kernelcache_d111_18.7.12.im4p",
+            "llb_in": "LLB.d11.im4p",
+            "llb_out": "llb_d11.bin",
+            "f15_dir": "15files",
+            "overlay": "ygr_overlay_d111.tar",
+        },
     }
+    return table.get(board.lower(), table["d111ap"])
 
 def cmd_doctor(board: str = "d111ap") -> int:
     bm = board_meta(board)
@@ -254,9 +296,13 @@ def normalize_ecid(raw: str, *, dec: bool = False) -> str:
     return f"{int(s, 16):X}"
 
 def detect_connected_ecid(board: str = "d111ap") -> str:
-    want_bdids = {"0x0c"} if board == "d101ap" else {"0x0e"}
-    want_prods = {"iPhone9,3"} if board == "d101ap" else {"iPhone9,4"}
-    want_prefix = "d101" if board == "d101ap" else "d111"
+    b_map = {
+        "d101ap": ({"0x0c"}, {"iPhone9,3"}, "d101ap"),
+        "d111ap": ({"0x0e"}, {"iPhone9,4"}, "d111ap"),
+        "d10ap":  ({"0x08"}, {"iPhone9,1"}, "d10ap"),
+        "d11ap":  ({"0x0a"}, {"iPhone9,2"}, "d11ap"),
+    }
+    want_bdids, want_prods, want_hw = b_map.get(board.lower(), b_map["d111ap"])
     irec = find_host_bin("irecovery")
     if irec:
         try:
@@ -284,7 +330,7 @@ def detect_connected_ecid(board: str = "d111ap") -> str:
                     prod = kv.get("ProductType", "")
                     hw = kv.get("HardwareModel", "").lower()
                     ecid_v = kv.get("UniqueChipID", "")
-                    if ecid_v and (prod in want_prods or hw.startswith(want_prefix)):
+                    if ecid_v and (prod in want_prods or hw == want_hw):
                         return normalize_ecid(ecid_v, dec=(not ecid_v.lower().startswith("0x") and ecid_v.isdigit()))
             except Exception:
                 pass
@@ -611,15 +657,30 @@ def ensure_a10_built_images(deps_dir: str, env: dict[str, str], board: str = "d1
             "--out", dt_out,
         ], env=env)
 
-    kc_im4p = os.path.join(built, "kernelcache_d111_18.7.12.im4p")
-    if not os.path.isfile(kc_im4p):
+    kc_base_bin = os.path.join(built, "kernelcache_d111_18.7.12.bin")
+    kc_base_im4p = os.path.join(built, "kernelcache_d111_18.7.12.im4p")
+    if not os.path.isfile(kc_base_im4p) or (bm["is_qc"] and not os.path.isfile(kc_base_bin)):
         subprocess.check_call([
             sys.executable, os.path.join(SCRIPT_DIR, "build_kernel_a10.py"),
             "--raw-dir", raw,
             "--bindings", os.path.join(SCRIPT_DIR, "a10_22h390_bindings.json"),
-            "--out-raw", os.path.join(built, "kernelcache_d111_18.7.12.bin"),
-            "--out-im4p", kc_im4p,
+            "--out-raw", kc_base_bin,
+            "--out-im4p", kc_base_im4p,
         ], env=env)
+
+    if bm["is_qc"]:
+        kc_qc_raw = os.path.join(built, "kernelcache_d11_qc_18.7.12.bin")
+        kc_qc_im4p = os.path.join(built, bm["kc_im4p"])
+        if not os.path.isfile(kc_qc_im4p):
+            kc17_cache = os.path.join(deps_dir, "kc_cache", "17.7.11.bin")
+            kc17_src = kc17_cache if os.path.isfile(kc17_cache) else os.path.join(raw, "kernelcache_ipadpro2_17.7.11.im4p")
+            subprocess.check_call([
+                sys.executable, os.path.join(SCRIPT_DIR, "relink_qc_baseband_a10.py"),
+                "--kc18", kc_base_bin,
+                "--kc17", kc17_src,
+                "--out-raw", kc_qc_raw,
+                "--out-im4p", kc_qc_im4p,
+            ], env=env)
 
     llb_bin = os.path.join(built, bm["llb_out"])
     if not os.path.isfile(llb_bin):
@@ -673,7 +734,7 @@ def _verify_boot_bundle(boot_dir: str, built_dir: str, bm: dict[str, str], img4:
 
     llb_src = os.path.join(built_dir, bm["llb_out"])
     dt_src = os.path.join(built_dir, bm["dt_out"])
-    kc_src = os.path.join(built_dir, "kernelcache_d111_18.7.12.im4p")
+    kc_src = os.path.join(built_dir, bm["kc_im4p"])
     if not (os.path.isfile(llb_src) and os.path.isfile(dt_src) and os.path.isfile(kc_src)):
         return False, "missing built source binaries"
 
@@ -721,13 +782,13 @@ def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str =
     req_built = [
         os.path.join(built, bm["llb_out"]),
         os.path.join(built, bm["dt_out"]),
-        os.path.join(built, "kernelcache_d111_18.7.12.im4p"),
+        os.path.join(built, bm["kc_im4p"]),
         os.path.join(raw, "AOP.im4p"),
         os.path.join(raw, "AVE18.im4p"),
     ]
     missing_built = [p for p in req_built if not os.path.isfile(p) or os.path.getsize(p) == 0]
     if missing_built:
-        tgt_id = "d101_ios18" if board.lower() == "d101ap" else "d111_ios18"
+        tgt_id = bm["target_id"]
         raise SystemExit(
             "[!] Missing prepared A10 build artifact(s):\n  "
             + "\n  ".join(missing_built)
@@ -781,7 +842,7 @@ def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str =
         _run_checked_capture([img4, "-i", os.path.join(built, bm["llb_out"]), "-o", stage_llb, "-M", stage_im4m, "-A", "-T", "ibss"], env=img4_env)
 
         stage_kc = os.path.join(stage_dir, "kernelcachd")
-        _run_checked_capture([img4, "-i", os.path.join(built, "kernelcache_d111_18.7.12.im4p"), "-o", stage_kc, "-M", stage_im4m], env=img4_env)
+        _run_checked_capture([img4, "-i", os.path.join(built, bm["kc_im4p"]), "-o", stage_kc, "-M", stage_im4m], env=img4_env)
 
         stage_pb = os.path.join(stage_dir, "preboot.tar")
         with tempfile.TemporaryDirectory() as td:
@@ -818,7 +879,7 @@ def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str =
             "im4m_source": im4m_source,
             "llb_sha256": _sha256_file(os.path.join(built, bm["llb_out"])),
             "dt_sha256": _sha256_file(os.path.join(built, bm["dt_out"])),
-            "kc_sha256": _sha256_file(os.path.join(built, "kernelcache_d111_18.7.12.im4p")),
+            "kc_sha256": _sha256_file(os.path.join(built, bm["kc_im4p"])),
         }
         with open(os.path.join(stage_dir, ".bundle_meta.json"), "w", encoding="utf-8") as mf:
             mf.write(json.dumps(meta_obj, indent=2) + "\n")
@@ -1142,11 +1203,28 @@ def cmd_install(ecid: str, stage: int = 2, board: str = "d111ap") -> int:
     subprocess.check_call(cmd, env=env)
     return 0
 
+def _run_a10_boot_with_stale_recovery(cmd: list[str], env: dict[str, str], deps_dir: str, boot_dir: str, ecid: str, board: str) -> None:
+    rc = subprocess.call(cmd, env=env)
+    if rc == 0:
+        return
+    if rc == 44:
+        print("[*] Stale LLB bundle detected — regenerating fresh LLB bundle via TSS and retrying boot...", flush=True)
+        ensure_a10_boot_bundle(deps_dir, boot_dir, ecid, board=board, force_rebuild=True, preserve_im4m=False)
+        subprocess.check_call(cmd, env=env)
+        return
+    raise subprocess.CalledProcessError(rc, cmd)
+
+
 def cmd_boot(ecid: str, boot_args: str | None, board: str = "d111ap") -> int:
     bm = board_meta(board)
     print_banner(f"Tethered Boot — {bm['name']} (iOS 18.7.12)")
     deps_dir, boot_dir = ensure_v5_a10_workspace(ecid)
     ensure_a10_boot_tools(deps_dir)
+    raw = os.path.join(deps_dir, "raw")
+    built = os.path.join(deps_dir, "built")
+    if os.path.isfile(os.path.join(raw, bm["dt_in"])) and os.path.isfile(os.path.join(raw, bm["llb_in"])):
+        if not (os.path.isfile(os.path.join(built, bm["dt_out"])) and os.path.isfile(os.path.join(built, bm["kc_im4p"])) and os.path.isfile(os.path.join(built, bm["llb_out"]))):
+            ensure_a10_built_images(deps_dir, a10_host.tool_env({"YIGITZRA1N_A10_DEPS": deps_dir}), board=board)
     ensure_a10_boot_bundle(deps_dir, boot_dir, ecid, board=board)
     llb = os.path.join(boot_dir, "llb.img4")
     sep = os.path.join(deps_dir, "built", "custom_sep.im4p")
@@ -1156,7 +1234,7 @@ def cmd_boot(ecid: str, boot_args: str | None, board: str = "d111ap") -> int:
     cmd = [sys.executable, os.path.join(SCRIPT_DIR, "a10_boot.py"), "--llb", llb, "--sep", sep, "--ecid", ecid, "--board", board]
     if boot_args:
         cmd += ["--boot-args", boot_args]
-    subprocess.check_call(cmd, env=env)
+    _run_a10_boot_with_stale_recovery(cmd, env, deps_dir, boot_dir, ecid, board)
     return 0
 
 def main() -> int:
@@ -1166,7 +1244,7 @@ def main() -> int:
     ap.add_argument("--boot-args", default=None)
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--stage", type=int, choices=[1, 2], default=2)
-    ap.add_argument("--board", default="d111ap", choices=["d111ap", "d101ap"])
+    ap.add_argument("--board", default="d111ap", choices=["d111ap", "d101ap", "d11ap", "d10ap"])
     args = ap.parse_args()
     if args.cmd == "doctor":
         return cmd_doctor(board=args.board)

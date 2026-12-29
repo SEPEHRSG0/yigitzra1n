@@ -22,6 +22,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <zlib.h>
+#include "../ygr_sudo_crypt.h"
 
 extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
 extern char **environ;
@@ -137,12 +138,16 @@ static void sync_statusbar_carrier_state(BOOL hasSim, BOOL showRealCarrier) {
 #define YG_SAVED_TWEAKS_PATH "/var/mobile/Library/Preferences/com.yigitzra1n.saved_tweaks.json"
 #define TM_N71M_PATH "/System/Library/ThermalMonitor/N71mAP-Info.plist"
 #define TM_N71_PATH  "/System/Library/ThermalMonitor/N71AP-Info.plist"
+#define TM_N66M_PATH "/System/Library/ThermalMonitor/N66mAP-Info.plist"
+#define TM_N66_PATH  "/System/Library/ThermalMonitor/N66AP-Info.plist"
 #define TM_D111_PATH "/System/Library/ThermalMonitor/D111AP-Info.plist"
 #define TM_D11_PATH  "/System/Library/ThermalMonitor/D11AP-Info.plist"
 #define TM_D101_PATH "/System/Library/ThermalMonitor/D101AP-Info.plist"
 #define TM_D10_PATH  "/System/Library/ThermalMonitor/D10AP-Info.plist"
 #define TM_N71M_BAK  "/usr/local/share/backups/N71mAP-Info.plist.orig"
 #define TM_N71_BAK   "/usr/local/share/backups/N71AP-Info.plist.orig"
+#define TM_N66M_BAK  "/usr/local/share/backups/N66mAP-Info.plist.orig"
+#define TM_N66_BAK   "/usr/local/share/backups/N66AP-Info.plist.orig"
 #define TM_D111_BAK  "/usr/local/share/backups/D111AP-Info.plist.orig"
 #define TM_D11_BAK   "/usr/local/share/backups/D11AP-Info.plist.orig"
 #define TM_D101_BAK  "/usr/local/share/backups/D101AP-Info.plist.orig"
@@ -203,8 +208,12 @@ static int escalate_via_gmr(int argc, char **argv) {
         if (app_real && strcmp(parent_path, app_real) == 0) caller_ok = YES;
         else if (strcmp(parent_path, "/Applications/yigitzra1n.app/yigitzra1n") == 0) caller_ok = YES;
         else if (strcmp(parent_path, "/Applications/yigitzra1n.app.old/yigitzra1n") == 0) caller_ok = YES;
+        else if (strcmp(parent_path, "/Applications/yigitzra1n.app.new/yigitzra1n") == 0) caller_ok = YES;
         else if (strcmp(parent_path, "/private/Applications/yigitzra1n.app/yigitzra1n") == 0) caller_ok = YES;
         else if (strcmp(parent_path, "/private/Applications/yigitzra1n.app.old/yigitzra1n") == 0) caller_ok = YES;
+        else if (strcmp(parent_path, "/private/Applications/yigitzra1n.app.new/yigitzra1n") == 0) caller_ok = YES;
+        else if (strcmp(parent_path, "/var/jb/Applications/yigitzra1n.app/yigitzra1n") == 0) caller_ok = YES;
+        else if (strcmp(parent_path, "/private/var/jb/Applications/yigitzra1n.app/yigitzra1n") == 0) caller_ok = YES;
     }
     if (app_real) free(app_real);
     if (!caller_ok) {
@@ -557,7 +566,7 @@ static BOOL read_thermal_throttling_disabled(void) {
     }
     [paths addObjectsFromArray:(is_a10_ios18_host()
         ? @[@TM_D111_PATH, @TM_D11_PATH, @TM_D101_PATH, @TM_D10_PATH]
-        : @[@TM_N71M_PATH, @TM_N71_PATH, @TM_D111_PATH, @TM_D11_PATH])];
+        : @[@TM_N71M_PATH, @TM_N71_PATH, @TM_N66M_PATH, @TM_N66_PATH, @TM_D111_PATH, @TM_D11_PATH])];
     NSDictionary *pl = nil;
     for (NSString *p in paths) {
         pl = read_plist_dict(p);
@@ -574,6 +583,8 @@ static void restore_stock_thermal(void) {
     NSArray<NSArray<NSString *> *> *pairs = @[
         @[@TM_N71M_PATH, @TM_N71M_BAK],
         @[@TM_N71_PATH,  @TM_N71_BAK],
+        @[@TM_N66M_PATH, @TM_N66M_BAK],
+        @[@TM_N66_PATH,  @TM_N66_BAK],
         @[@TM_D111_PATH, @TM_D111_BAK],
         @[@TM_D11_PATH,  @TM_D11_BAK],
         @[@TM_D101_PATH, @TM_D101_BAK],
@@ -609,6 +620,8 @@ static void apply_thermal_throttling(BOOL disable) {
     NSArray<NSArray<NSString *> *> *pairs = @[
         @[@TM_N71M_PATH, @TM_N71M_BAK],
         @[@TM_N71_PATH,  @TM_N71_BAK],
+        @[@TM_N66M_PATH, @TM_N66M_BAK],
+        @[@TM_N66_PATH,  @TM_N66_BAK],
         @[@TM_D111_PATH, @TM_D111_BAK],
         @[@TM_D11_PATH,  @TM_D11_BAK],
         @[@TM_D101_PATH, @TM_D101_BAK],
@@ -1232,6 +1245,41 @@ static BOOL is_jb_stash_ready(void) {
            (access(JB_ROOT_STASH_DIR "/99_ygr_sshd.sh", F_OK) == 0);
 }
 
+static NSDictionary *read_ssh_security_status(void) {
+    BOOL isA10 = is_a10_ios18_host();
+    BOOL wifiEnabled = NO;
+    BOOL isKeyOnly = isA10;
+    if (isA10) {
+        wifiEnabled = YES;
+    } else {
+        NSString *cfg = [NSString stringWithContentsOfFile:@"/var/jb/etc/ssh/sshd_config_ios16"
+                                                  encoding:NSUTF8StringEncoding
+                                                     error:nil];
+        if (cfg.length > 0) {
+            BOOL sawListen = NO;
+            for (NSString *rawLine in [cfg componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+                NSString *line = [rawLine stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                if (line.length == 0 || [line hasPrefix:@"#"]) continue;
+                NSRange r = [line rangeOfString:@"ListenAddress" options:(NSCaseInsensitiveSearch | NSAnchoredSearch)];
+                if (r.location != NSNotFound) {
+                    sawListen = YES;
+                    NSString *val = [[line substringFromIndex:r.length] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+                    if ([val isEqualToString:@"0.0.0.0"] || [val isEqualToString:@"::"] || [val isEqualToString:@"[::]"]) {
+                        wifiEnabled = YES;
+                    }
+                }
+            }
+            if (!sawListen) wifiEnabled = YES;
+        }
+    }
+    int defRc = ygr_sudo_verify_root_password("alpine");
+    return @{
+        @"wifi_enabled": wifiEnabled ? @YES : @NO,
+        @"default_root_password": (defRc == 1) ? @YES : @NO,
+        @"is_key_only": isKeyOnly ? @YES : @NO
+    };
+}
+
 static int cmd_status(void) {
     NSDictionary *mg = read_plist_dict(@MG_PLIST_PATH) ?: @{};
     NSDictionary *origMg = read_plist_dict(@MG_BACKUP_PATH) ?: mg;
@@ -1321,7 +1369,8 @@ static int cmd_status(void) {
         @"telemetry": read_hardware_telemetry(),
         @"has_sim": hasSim ? @YES : @NO,
         @"jb_removed": (access(JB_REMOVED_MARKER, F_OK) == 0) ? @YES : @NO,
-        @"jb_stash_ready": @(is_jb_stash_ready())
+        @"jb_stash_ready": @(is_jb_stash_ready()),
+        @"ssh": read_ssh_security_status()
     };
     print_json(res);
     return 0;
@@ -5483,6 +5532,248 @@ static int cmd_relaunch(void) {
     return 0;
 }
 
+static int restart_sshd_listener_only(void) {
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0 };
+    size_t sz = 0;
+    if (sysctl(mib, 4, NULL, &sz, NULL, 0) != 0 || sz == 0) return 0;
+    struct kinfo_proc *procs = (struct kinfo_proc *)malloc(sz);
+    if (!procs) return 0;
+    if (sysctl(mib, 4, procs, &sz, NULL, 0) != 0) {
+        free(procs);
+        return 0;
+    }
+    int count = (int)(sz / sizeof(struct kinfo_proc));
+    int hit = 0;
+    for (int i = 0; i < count; i++) {
+        pid_t pid = procs[i].kp_proc.p_pid;
+        pid_t ppid = procs[i].kp_eproc.e_ppid;
+        if (pid <= 1 || ppid != 1) continue;
+        char pathBuf[4096] = {0};
+        const char *base = procs[i].kp_proc.p_comm;
+        if (proc_pidpath(pid, pathBuf, sizeof(pathBuf)) > 0) {
+            const char *slash = strrchr(pathBuf, '/');
+            if (slash && slash[1]) base = slash + 1;
+        }
+        if (base && strcmp(base, "sshd") == 0) {
+            if (kill(pid, SIGTERM) == 0) hit++;
+        }
+    }
+    free(procs);
+    return hit;
+}
+
+static int cmd_set_wifi_ssh(BOOL enable) {
+    if (is_a10_ios18_host()) {
+        print_json(@{@"ok": @NO, @"error": @"SSH on iPhone 7 / 7 Plus uses key-only authentication."});
+        return 1;
+    }
+    NSString *cfgPath = @"/var/jb/etc/ssh/sshd_config_ios16";
+    NSString *existing = [NSString stringWithContentsOfFile:cfgPath encoding:NSUTF8StringEncoding error:nil];
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    if (existing.length > 0) {
+        for (NSString *raw in [existing componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+            NSString *trim = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+            if (trim.length == 0) continue;
+            if (![trim hasPrefix:@"#"] &&
+                [trim rangeOfString:@"ListenAddress" options:(NSCaseInsensitiveSearch | NSAnchoredSearch)].location != NSNotFound) {
+                continue;
+            }
+            [lines addObject:raw];
+        }
+    } else {
+        [lines addObjectsFromArray:@[
+            @"Port 22",
+            @"HostKey /var/jb/etc/ssh/ssh_host_rsa_key",
+            @"HostKey /var/jb/etc/ssh/ssh_host_ecdsa_key",
+            @"HostKey /var/jb/etc/ssh/ssh_host_ed25519_key",
+            @"PermitRootLogin yes",
+            @"PasswordAuthentication yes",
+            @"UsePAM no",
+            @"StrictModes no",
+            @"Subsystem sftp /var/jb/usr/libexec/sftp-server"
+        ]];
+    }
+    NSUInteger insertIdx = 0;
+    for (NSUInteger i = 0; i < lines.count; i++) {
+        NSString *t = [lines[i] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        if (![t hasPrefix:@"#"] && [t rangeOfString:@"Port " options:(NSCaseInsensitiveSearch | NSAnchoredSearch)].location != NSNotFound) {
+            insertIdx = i + 1;
+            break;
+        }
+    }
+    if (enable) {
+        [lines insertObject:@"ListenAddress 0.0.0.0" atIndex:insertIdx];
+    } else {
+        [lines insertObject:@"ListenAddress ::1" atIndex:insertIdx];
+        [lines insertObject:@"ListenAddress 127.0.0.1" atIndex:insertIdx];
+    }
+    NSString *finalCfg = [[lines componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"];
+    NSString *tmpPath = [NSString stringWithFormat:@"%@.tmp.%d", cfgPath, getpid()];
+    NSError *werr = nil;
+    if (![finalCfg writeToFile:tmpPath atomically:NO encoding:NSUTF8StringEncoding error:&werr]) {
+        print_json(@{@"ok": @NO, @"error": werr.localizedDescription ?: @"Failed writing sshd config"});
+        return 1;
+    }
+    chmod(tmpPath.UTF8String, 0644);
+    chown(tmpPath.UTF8String, 0, 0);
+    if (rename(tmpPath.UTF8String, cfgPath.UTF8String) != 0) {
+        unlink(tmpPath.UTF8String);
+        print_json(@{@"ok": @NO, @"error": @"Failed replacing sshd config"});
+        return 1;
+    }
+    restart_sshd_listener_only();
+    print_json(@{@"ok": @YES, @"wifi_enabled": @(enable)});
+    return 0;
+}
+
+static BOOL update_master_passwd_root_hash(const char *path, const char *newHash) {
+    struct stat st;
+    if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) return NO;
+    FILE *in = fopen(path, "r");
+    if (!in) return NO;
+    char tmpPath[PATH_MAX];
+    snprintf(tmpPath, sizeof(tmpPath), "%s.ygrtmp.%d", path, getpid());
+    int outFd = open(tmpPath, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (outFd < 0) {
+        fclose(in);
+        return NO;
+    }
+    FILE *out = fdopen(outFd, "w");
+    if (!out) {
+        close(outFd);
+        unlink(tmpPath);
+        fclose(in);
+        return NO;
+    }
+    char line[2048];
+    BOOL updated = NO;
+    while (fgets(line, sizeof(line), in)) {
+        if (strncmp(line, "root:", 5) == 0) {
+            char *p2 = strchr(line + 5, ':');
+            if (p2) {
+                fprintf(out, "root:%s%s", newHash, p2);
+                updated = YES;
+                continue;
+            }
+        }
+        fputs(line, out);
+    }
+    ygr_sudo_zero(line, sizeof(line));
+    fclose(in);
+    fflush(out);
+    fsync(fileno(out));
+    fclose(out);
+    if (!updated) {
+        unlink(tmpPath);
+        return NO;
+    }
+    chmod(tmpPath, 0600);
+    chown(tmpPath, 0, 0);
+    if (rename(tmpPath, path) != 0) {
+        unlink(tmpPath);
+        return NO;
+    }
+    return YES;
+}
+
+static int cmd_set_root_password(NSString *pwFilePath) {
+    if (!pwFilePath || pwFilePath.length == 0) {
+        print_json(@{@"ok": @NO, @"error": @"Missing password input"});
+        return 1;
+    }
+    BOOL allowedPath = [pwFilePath hasPrefix:@"/tmp/"] ||
+                       [pwFilePath hasPrefix:@"/private/tmp/"] ||
+                       [pwFilePath hasPrefix:@"/var/tmp/"] ||
+                       [pwFilePath hasPrefix:@"/private/var/tmp/"] ||
+                       [pwFilePath hasPrefix:@"/var/mobile/tmp/"] ||
+                       [pwFilePath hasPrefix:@"/private/var/mobile/tmp/"] ||
+                       [pwFilePath hasPrefix:@"/var/mobile/Containers/Data/Application/"] ||
+                       [pwFilePath hasPrefix:@"/private/var/mobile/Containers/Data/Application/"];
+    if (!allowedPath || [pwFilePath containsString:@".."]) {
+        print_json(@{@"ok": @NO, @"error": @"Invalid password input path"});
+        return 1;
+    }
+    int fd = open(pwFilePath.UTF8String, O_RDONLY | O_NOFOLLOW);
+    unlink(pwFilePath.UTF8String);
+    if (fd < 0) {
+        print_json(@{@"ok": @NO, @"error": @"Could not read password input"});
+        return 1;
+    }
+    char pw[256];
+    memset(pw, 0, sizeof(pw));
+    ssize_t n = read(fd, pw, sizeof(pw) - 1);
+    close(fd);
+    if (n <= 0) {
+        ygr_sudo_zero(pw, sizeof(pw));
+        print_json(@{@"ok": @NO, @"error": @"Password cannot be empty"});
+        return 1;
+    }
+    while (n > 0 && (pw[n - 1] == '\n' || pw[n - 1] == '\r')) {
+        pw[--n] = '\0';
+    }
+    if (n < 4 || n > 128) {
+        ygr_sudo_zero(pw, sizeof(pw));
+        print_json(@{@"ok": @NO, @"error": @"Password must be between 4 and 128 characters."});
+        return 1;
+    }
+    for (ssize_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)pw[i];
+        if (c < 0x20 || c == 0x7f) {
+            ygr_sudo_zero(pw, sizeof(pw));
+            print_json(@{@"ok": @NO, @"error": @"Password contains unsupported control characters."});
+            return 1;
+        }
+    }
+
+    static const char b64t[] = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    uint8_t rnd[16];
+    arc4random_buf(rnd, sizeof(rnd));
+    char setting[32];
+    memcpy(setting, "$6$", 3);
+    for (int i = 0; i < 16; i++) {
+        setting[3 + i] = b64t[rnd[i] & 0x3f];
+    }
+    setting[19] = '$';
+    setting[20] = '\0';
+    ygr_sudo_zero(rnd, sizeof(rnd));
+
+    char hashOut[256];
+    memset(hashOut, 0, sizeof(hashOut));
+    if (ygr_sha512_crypt(pw, setting, hashOut, sizeof(hashOut)) != 0) {
+        ygr_sudo_zero(pw, sizeof(pw));
+        ygr_sudo_zero(setting, sizeof(setting));
+        ygr_sudo_zero(hashOut, sizeof(hashOut));
+        print_json(@{@"ok": @NO, @"error": @"Failed generating password hash"});
+        return 1;
+    }
+    ygr_sudo_zero(setting, sizeof(setting));
+
+    int updatedCount = 0;
+    if (update_master_passwd_root_hash("/private/var/jb/etc/master.passwd", hashOut)) updatedCount++;
+    if (update_master_passwd_root_hash("/usr/local/procursus/etc/master.passwd", hashOut)) updatedCount++;
+    ensure_rootfs_rw();
+    if (update_master_passwd_root_hash("/etc/master.passwd", hashOut)) updatedCount++;
+    ensure_rootfs_ro();
+
+    if (access("/var/jb/usr/sbin/pwd_mkdb", X_OK) == 0 && access("/var/jb/etc/master.passwd", R_OK) == 0) {
+        chmod("/var/jb/etc/master.passwd", 0600);
+        chown("/var/jb/etc/master.passwd", 0, 0);
+        run_tool(@"/var/jb/usr/sbin/pwd_mkdb", @[@"-p", @"-d", @"/var/jb/etc", @"/var/jb/etc/master.passwd"]);
+    }
+
+    int verified = ygr_sudo_verify_root_password(pw);
+    BOOL isDefault = (strcmp(pw, "alpine") == 0);
+    ygr_sudo_zero(pw, sizeof(pw));
+    ygr_sudo_zero(hashOut, sizeof(hashOut));
+
+    if (updatedCount == 0 || verified != 1) {
+        print_json(@{@"ok": @NO, @"error": @"Failed updating password database"});
+        return 1;
+    }
+    print_json(@{@"ok": @YES, @"default_root_password": @(isDefault)});
+    return 0;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc < 2) {
@@ -5544,6 +5835,10 @@ int main(int argc, char **argv) {
             return cmd_userspace_reboot();
         } else if ([cmd isEqualToString:@"fix-jb-apps"]) {
             return fix_jb_apps_and_tweaks(YES);
+        } else if ([cmd isEqualToString:@"set-wifi-ssh"] && argc >= 3) {
+            return cmd_set_wifi_ssh(strcmp(argv[2], "1") == 0);
+        } else if ([cmd isEqualToString:@"set-root-password"] && argc >= 3) {
+            return cmd_set_root_password([NSString stringWithUTF8String:argv[2]]);
         }
         print_json(@{@"ok": @NO, @"error": @"Unknown helper command"});
         return 2;

@@ -293,4 +293,27 @@ final class HelperBridge {
         }
         return OtaApplyResult(ok: false, error: r.stderr.isEmpty ? "Helper error (\(r.code))" : r.stderr, applied: nil, needsRespring: nil, needsReboot: nil, installedPatches: nil)
     }
+
+    func setWifiSSH(enabled: Bool) -> HelperResult {
+        let r = run(["set-wifi-ssh", enabled ? "1" : "0"], timeoutSeconds: 15.0)
+        if let hr = try? JSONDecoder().decode(HelperResult.self, from: r.stdout) {
+            return hr
+        }
+        return HelperResult(ok: r.code == 0, error: r.stderr.isEmpty ? "Helper error (\(r.code))" : r.stderr)
+    }
+
+    func setRootPassword(_ newPassword: String) -> HelperResult {
+        let tmpPath = (NSTemporaryDirectory() as NSString).appendingPathComponent("ygr_pw_\(UUID().uuidString)")
+        let fm = FileManager.default
+        let data = Data(newPassword.utf8)
+        guard fm.createFile(atPath: tmpPath, contents: data, attributes: [.posixPermissions: 0o600]) else {
+            return HelperResult(ok: false, error: "Could not stage password input")
+        }
+        defer { try? fm.removeItem(atPath: tmpPath) }
+        let r = run(["set-root-password", tmpPath], timeoutSeconds: 20.0)
+        if let hr = try? JSONDecoder().decode(HelperResult.self, from: r.stdout) {
+            return hr
+        }
+        return HelperResult(ok: r.code == 0, error: r.stderr.isEmpty ? "Helper error (\(r.code))" : r.stderr)
+    }
 }

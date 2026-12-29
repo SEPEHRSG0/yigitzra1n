@@ -2,6 +2,7 @@
   "donor": "com.apple.driver.AppleSN2400Charger",
   "slot": "com.apple.driver.usb.AppleUSBHostT7000",
   "donor_sha256": "0a9b98d58c5c606030c394bee37b6ddd58e0d82468203f7de9ab3fe6c63a8b9a",
+  "donor_sha256_n66": "7648bfbff4ab7782a9ffd8c55effcf9d4dbe6b76b8dfce965c8807a09b73efbc",
   "bindings": {
     "0xfffffff005b2e4d0": "0xfffffff0059b7100",
     "0xfffffff005b2e608": "0xfffffff0059b7238",

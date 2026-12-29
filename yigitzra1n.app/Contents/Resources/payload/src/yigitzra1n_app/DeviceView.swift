@@ -2,6 +2,14 @@ import SwiftUI
 
 struct DeviceView: View {
     @EnvironmentObject var state: AppState
+    @State private var wifiSSHBusy: Bool = false
+    @State private var showPasswordSheet: Bool = false
+    @State private var newPassword: String = ""
+    @State private var confirmPassword: String = ""
+    @State private var passwordBusy: Bool = false
+    @State private var passwordError: String? = nil
+    @State private var securityBanner: String? = nil
+    @State private var securityError: String? = nil
 
     private func chargePercent(_ tel: HardwareTelemetry) -> Int? {
         guard let current = tel.currentCapacity, current >= 0 else { return nil }
@@ -129,6 +137,82 @@ struct DeviceView: View {
                         rowItem("System", "iOS \(st.iosVersion) (\(st.buildVersion))", icon: "gearshape.2", color: YGTheme.secondary)
                         rowItem("yigitzra1n", "v\(YIGITZRA1N_APP_VERSION)", icon: "checkmark.seal", color: YGTheme.accent)
                     }
+
+                    Section {
+                        if let secErr = securityError {
+                            Text(secErr)
+                                .font(.footnote)
+                                .foregroundColor(YGTheme.danger)
+                                .listRowBackground(YGTheme.card)
+                        }
+                        if let secMsg = securityBanner {
+                            Text(secMsg)
+                                .font(.footnote)
+                                .foregroundColor(YGTheme.accent)
+                                .listRowBackground(YGTheme.card)
+                        }
+
+                        if st.isA10Ios18 || st.ssh?.isKeyOnly == true {
+                            rowItem("SSH Access", "Key-only (Port 2222)", icon: "lock.shield", color: YGTheme.accent)
+                        } else {
+                            Toggle(isOn: Binding(
+                                get: { st.ssh?.wifiEnabled ?? false },
+                                set: { nextVal in
+                                    toggleWifiSSH(nextVal)
+                                }
+                            )) {
+                                HStack(spacing: 11) {
+                                    YGIconBadge(systemName: "wifi", color: YGTheme.blue)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Wi-Fi SSH")
+                                            .font(.subheadline)
+                                            .foregroundColor(YGTheme.primary)
+                                        Text((st.ssh?.wifiEnabled ?? false) ? "Listening on 0.0.0.0:22" : "USB tunnel only (127.0.0.1:22)")
+                                            .font(.caption)
+                                            .foregroundColor(YGTheme.secondary)
+                                    }
+                                }
+                            }
+                            .disabled(wifiSSHBusy)
+                            .listRowBackground(YGTheme.card)
+                        }
+
+                        if let ssh = st.ssh {
+                            rowItem(
+                                "Root Password",
+                                ssh.defaultRootPassword ? "Default (alpine)" : "Custom",
+                                icon: "key.fill",
+                                color: ssh.defaultRootPassword ? YGTheme.warn : YGTheme.accent
+                            )
+                        }
+
+                        Button {
+                            YGHaptics.impact(.light)
+                            newPassword = ""
+                            confirmPassword = ""
+                            passwordError = nil
+                            showPasswordSheet = true
+                        } label: {
+                            HStack(spacing: 11) {
+                                YGIconBadge(systemName: "key.horizontal", color: YGTheme.primary)
+                                Text("Change Root Password")
+                                    .font(.subheadline)
+                                    .foregroundColor(YGTheme.primary)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(YGTheme.secondary)
+                            }
+                        }
+                        .listRowBackground(YGTheme.card)
+                    } header: {
+                        Text("SSH & Security")
+                    } footer: {
+                        Text(st.isA10Ios18
+                             ? "Changing the root password updates sudo authentication on this device."
+                             : "Keep Wi-Fi SSH off on untrusted networks; USB tunneling always works. Changing the root password updates both SSH and sudo.")
+                            .foregroundColor(YGTheme.secondary)
+                    }
                 } else if state.isLoading {
                     Section {
                         HStack(spacing: 10) {
@@ -173,6 +257,103 @@ struct DeviceView: View {
             }
             .onAppear {
                 state.refreshStatus()
+            }
+            .sheet(isPresented: $showPasswordSheet) {
+                NavigationStack {
+                    Form {
+                        Section {
+                            SecureField("New Password", text: $newPassword)
+                                .textContentType(.newPassword)
+                                .autocorrectionDisabled(true)
+                                .textInputAutocapitalization(.never)
+                            SecureField("Confirm Password", text: $confirmPassword)
+                                .textContentType(.newPassword)
+                                .autocorrectionDisabled(true)
+                                .textInputAutocapitalization(.never)
+                        } header: {
+                            Text("Root Password")
+                        } footer: {
+                            Text("Minimum 4 characters. Applies to SSH and sudo on this device.")
+                        }
+
+                        if let perr = passwordError {
+                            Section {
+                                Text(perr)
+                                    .font(.footnote)
+                                    .foregroundColor(YGTheme.danger)
+                            }
+                        }
+                    }
+                    .navigationTitle("Change Root Password")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") {
+                                showPasswordSheet = false
+                            }
+                            .disabled(passwordBusy)
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(passwordBusy ? "Saving..." : "Save") {
+                                saveRootPassword()
+                            }
+                            .disabled(passwordBusy || newPassword.isEmpty || confirmPassword.isEmpty)
+                        }
+                    }
+                }
+                .preferredColorScheme(.dark)
+            }
+        }
+    }
+
+    private func toggleWifiSSH(_ enable: Bool) {
+        wifiSSHBusy = true
+        securityError = nil
+        securityBanner = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let res = HelperBridge.shared.setWifiSSH(enabled: enable)
+            DispatchQueue.main.async {
+                wifiSSHBusy = false
+                if res.ok {
+                    YGHaptics.notify(.success)
+                    securityBanner = enable ? "Wi-Fi SSH enabled (0.0.0.0:22)." : "Wi-Fi SSH disabled (USB only)."
+                    state.refreshStatus(force: true)
+                } else {
+                    YGHaptics.notify(.error)
+                    securityError = res.error ?? "Failed updating SSH settings."
+                }
+            }
+        }
+    }
+
+    private func saveRootPassword() {
+        passwordError = nil
+        if newPassword.count < 4 {
+            passwordError = "Password must be at least 4 characters."
+            return
+        }
+        if newPassword != confirmPassword {
+            passwordError = "Passwords do not match."
+            return
+        }
+        let pwToSave = newPassword
+        passwordBusy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let res = HelperBridge.shared.setRootPassword(pwToSave)
+            DispatchQueue.main.async {
+                passwordBusy = false
+                if res.ok {
+                    YGHaptics.notify(.success)
+                    newPassword = ""
+                    confirmPassword = ""
+                    showPasswordSheet = false
+                    securityError = nil
+                    securityBanner = "Root password updated."
+                    state.refreshStatus(force: true)
+                } else {
+                    YGHaptics.notify(.error)
+                    passwordError = res.error ?? "Failed updating root password."
+                }
             }
         }
     }

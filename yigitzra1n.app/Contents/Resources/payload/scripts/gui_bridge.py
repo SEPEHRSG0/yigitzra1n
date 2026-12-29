@@ -566,9 +566,143 @@ def find_tool(root_dir: Path, name: str) -> str:
             return str(c)
     return shutil.which(name) or ""
 
-def probe_usb_device(root_dir: Path) -> dict:
+def _probe_passive_usb_bus() -> dict:
+    """Inspect host USB bus without opening or claiming any USB interface.
+    Returns {'ok': bool, 'pids': set[int]} for Apple VID 0x05ac."""
+    pids: set[int] = set()
+    if sys.platform == "darwin":
+        try:
+            r = subprocess.run(
+                ["ioreg", "-p", "IOUSB", "-l", "-w", "0"],
+                capture_output=True,
+                text=True,
+                timeout=0.9,
+            )
+            if r.returncode != 0:
+                return {"ok": False, "pids": pids}
+            cur_vid = None
+            for ln in r.stdout.splitlines():
+                if '"idVendor" =' in ln:
+                    try:
+                        cur_vid = int(ln.rsplit("=", 1)[1].strip())
+                    except ValueError:
+                        cur_vid = None
+                elif '"idProduct" =' in ln and cur_vid == 0x05AC:
+                    try:
+                        pids.add(int(ln.rsplit("=", 1)[1].strip()))
+                    except ValueError:
+                        pass
+                elif "+-o " in ln:
+                    cur_vid = None
+            return {"ok": True, "pids": pids}
+        except Exception:
+            return {"ok": False, "pids": pids}
+    usb_root = Path("/sys/bus/usb/devices")
+    if usb_root.is_dir():
+        try:
+            for d in usb_root.iterdir():
+                vf = d / "idVendor"
+                pf = d / "idProduct"
+                if not (vf.is_file() and pf.is_file()):
+                    continue
+                vid = vf.read_text(encoding="utf-8", errors="ignore").strip().lower()
+                if vid == "05ac":
+                    pid_s = pf.read_text(encoding="utf-8", errors="ignore").strip().lower()
+                    try:
+                        pids.add(int(pid_s, 16))
+                    except ValueError:
+                        pass
+            return {"ok": True, "pids": pids}
+        except Exception:
+            return {"ok": False, "pids": pids}
+    return {"ok": False, "pids": pids}
+
+
+_APPLE_DFU_PIDS = {0x1227}
+_APPLE_RECOVERY_PIDS = {0x1281}
+_APPLE_PONGO_PIDS = {0x4141}
+_APPLE_NORMAL_PIDS = {0x12A8, 0x12AA, 0x12AB}
+
+
+def _classify_passive_mode(pids: set[int]) -> str | None:
+    if pids & _APPLE_PONGO_PIDS:
+        return "PongoOS"
+    if pids & _APPLE_DFU_PIDS:
+        return "DFU"
+    if pids & _APPLE_RECOVERY_PIDS:
+        return "Recovery"
+    if pids & _APPLE_NORMAL_PIDS:
+        return "Normal"
+    return None
+
+
+def probe_usb_device(root_dir: Path, passive_only: bool = False, prev: dict | None = None) -> dict:
+    bus = _probe_passive_usb_bus()
+    pids = bus["pids"] if bus["ok"] else set()
+    passive_mode = _classify_passive_mode(pids) if bus["ok"] else None
+
+    if passive_mode == "PongoOS":
+        base = dict(prev or {})
+        return {
+            "connected": True,
+            "mode": "PongoOS",
+            "pwnd": "checkm8",
+            "cpid": base.get("cpid", ""),
+            "bdid": base.get("bdid", ""),
+            "ecid": base.get("ecid", ""),
+            "product": base.get("product", "PongoOS Device"),
+            "board": base.get("board", ""),
+            "ios_version": "",
+            "target_id": base.get("target_id", ""),
+            "target_label": base.get("target_label", "PongoOS"),
+            "supported": base.get("supported", True),
+        }
+
+    if passive_only:
+        if bus["ok"]:
+            if passive_mode is None:
+                return {
+                    "connected": False,
+                    "mode": "Disconnected",
+                    "pwnd": "",
+                    "cpid": "",
+                    "bdid": "",
+                    "ecid": "",
+                    "product": "",
+                    "board": "",
+                    "ios_version": "",
+                    "supported": True,
+                    "busy": True,
+                }
+            base = dict(prev or {})
+            base["connected"] = True
+            base["mode"] = passive_mode
+            base["busy"] = True
+            if passive_mode != "Normal":
+                base["ios_version"] = ""
+            return base
+        out = dict(prev or {"connected": False, "mode": "Disconnected", "supported": True})
+        out["busy"] = True
+        return out
+
+    # Fast path: if passive bus scan succeeded and no Apple iOS/DFU/Recovery/Pongo PID is present,
+    # skip spawning irecovery / idevice_id completely.
+    if bus["ok"] and passive_mode is None:
+        return {
+            "connected": False,
+            "mode": "Disconnected",
+            "pwnd": "",
+            "cpid": "",
+            "bdid": "",
+            "ecid": "",
+            "product": "",
+            "board": "",
+            "ios_version": "",
+            "supported": True,
+        }
+
     irec = find_tool(root_dir, "irecovery")
-    if irec:
+    if irec and (not bus["ok"] or passive_mode in ("DFU", "Recovery")):
         try:
             r = subprocess.run([irec, "-q"], capture_output=True, text=True, timeout=1.2)
             if r.returncode == 0 and r.stdout.strip():
@@ -589,11 +723,23 @@ def probe_usb_device(root_dir: Path) -> dict:
                     bdid_l = bdid.lower()
                     if cpid_l == "0x8010" and bdid_l == "0x0e":
                         target_id = "d111_ios18"
-                        target_label = "iPhone 7 Plus · iOS 18.7.12"
+                        target_label = "iPhone 7 Plus (Intel) · iOS 18.7.12"
                         supported = True
                     elif cpid_l == "0x8010" and bdid_l == "0x0c":
                         target_id = "d101_ios18"
-                        target_label = "iPhone 7 · iOS 18.7.12 (Experimental)"
+                        target_label = "iPhone 7 (Intel · Experimental) · iOS 18.7.12"
+                        supported = True
+                    elif cpid_l == "0x8010" and bdid_l == "0x0a":
+                        target_id = "d11_ios18"
+                        target_label = "iPhone 7 Plus (Qualcomm · Experimental) · iOS 18.7.12"
+                        supported = True
+                    elif cpid_l == "0x8010" and bdid_l == "0x08":
+                        target_id = "d10_ios18"
+                        target_label = "iPhone 7 (Qualcomm · Experimental) · iOS 18.7.12"
+                        supported = True
+                    elif cpid_l in ("0x8003", "0x8000") and bdid_l == "0x06":
+                        target_id = "n66_ios16"
+                        target_label = "iPhone 6s Plus · iOS 16.7.16"
                         supported = True
                     elif cpid_l in ("0x8003", "0x8000") and bdid_l in ("0x04", ""):
                         target_id = "n71_ios16"
@@ -622,7 +768,7 @@ def probe_usb_device(root_dir: Path) -> dict:
 
     idev_id = find_tool(root_dir, "idevice_id")
     idev_info = find_tool(root_dir, "ideviceinfo")
-    if idev_id:
+    if idev_id and (not bus["ok"] or passive_mode == "Normal"):
         try:
             r = subprocess.run([idev_id, "-l"], capture_output=True, text=True, timeout=1.2)
             udids = [ln.strip() for ln in r.stdout.splitlines() if ln.strip()]
@@ -635,7 +781,7 @@ def probe_usb_device(root_dir: Path) -> dict:
                         "pwnd": "",
                         "cpid": "",
                         "ecid": "",
-                        "product": "iPhone 6s",
+                        "product": "iPhone",
                         "board": "",
                         "ios_version": "RamDisk",
                         "supported": True,
@@ -658,11 +804,23 @@ def probe_usb_device(root_dir: Path) -> dict:
                 name = info.get("DeviceName", "")
                 if prod == "iPhone9,4" or board.lower() == "d111ap":
                     target_id = "d111_ios18"
-                    target_label = "iPhone 7 Plus · iOS 18.7.12"
+                    target_label = "iPhone 7 Plus (Intel) · iOS 18.7.12"
                     supported = True
                 elif prod == "iPhone9,3" or board.lower() == "d101ap":
                     target_id = "d101_ios18"
-                    target_label = "iPhone 7 · iOS 18.7.12 (Experimental)"
+                    target_label = "iPhone 7 (Intel · Experimental) · iOS 18.7.12"
+                    supported = True
+                elif prod == "iPhone9,2" or board.lower() == "d11ap":
+                    target_id = "d11_ios18"
+                    target_label = "iPhone 7 Plus (Qualcomm · Experimental) · iOS 18.7.12"
+                    supported = True
+                elif prod == "iPhone9,1" or board.lower() == "d10ap":
+                    target_id = "d10_ios18"
+                    target_label = "iPhone 7 (Qualcomm · Experimental) · iOS 18.7.12"
+                    supported = True
+                elif prod == "iPhone8,2" or board.lower().startswith("n66"):
+                    target_id = "n66_ios16"
+                    target_label = "iPhone 6s Plus · iOS 16.7.16"
                     supported = True
                 elif prod == "iPhone8,1" or board.lower().startswith("n71"):
                     target_id = "n71_ios16"
@@ -676,7 +834,7 @@ def probe_usb_device(root_dir: Path) -> dict:
                     "connected": True,
                     "mode": "Normal",
                     "pwnd": "",
-                    "cpid": "0x8010" if target_id in ("d111_ios18", "d101_ios18") else "",
+                    "cpid": "0x8010" if target_id in ("d111_ios18", "d101_ios18", "d11_ios18", "d10_ios18") else "",
                     "ecid": ecid,
                     "product": prod or name or "iOS Device",
                     "board": board,
@@ -689,11 +847,19 @@ def probe_usb_device(root_dir: Path) -> dict:
         except Exception:
             pass
 
+    if bus["ok"] and passive_mode is not None:
+        base = dict(prev or {})
+        base["connected"] = True
+        base["mode"] = passive_mode
+        base.setdefault("supported", True)
+        return base
+
     return {
         "connected": False,
         "mode": "Disconnected",
         "pwnd": "",
         "cpid": "",
+        "bdid": "",
         "ecid": "",
         "product": "",
         "board": "",
@@ -895,6 +1061,17 @@ def compute_workspace_status(root_dir: Path, dev_override: dict | None = None) -
         and _file_min_size(build_dir / "bin/hw_init_probe.bin", 10 * 1024)
         and _file_min_size(build_dir / "engine/bin/engine_helper", 100 * 1024)
     )
+    has_a9_n66_install = (
+        _file_min_size(build_dir / "n66_ios16/hybrid_ipsw/098-68819-067.dmg", 100 * 1024 * 1024)
+        and _file_min_size(build_dir / "n66_ios16/kernelcache.release.n66.im4p", 5 * 1024 * 1024)
+    )
+    has_a9_n66 = (
+        (build_dir / "n66_ios16/hybrid_ipsw/Firmware/all_flash").is_dir()
+        and _file_min_size(build_dir / "n66_ios16/kernelcache.release.n66.im4p", 5 * 1024 * 1024)
+        and _file_min_size(build_dir / "n66_ios16/DeviceTree.n66map.im4p", 4 * 1024)
+        and _file_min_size(build_dir / "bin/hw_init_probe.bin", 10 * 1024)
+        and _file_min_size(build_dir / "engine/bin/engine_helper", 100 * 1024)
+    )
     a10_dir = build_dir / "d111_ios18"
     has_a10_common = (
         _file_min_size(a10_dir / "ygr_binpack.dmg", 1024 * 1024)
@@ -903,7 +1080,9 @@ def compute_workspace_status(root_dir: Path, dev_override: dict | None = None) -
     )
     has_a10_d111 = has_a10_common and _file_min_size(a10_dir / "ygr_overlay_d111.tar", 50 * 1024 * 1024)
     has_a10_d101 = has_a10_common and _file_min_size(a10_dir / "ygr_overlay_d101.tar", 50 * 1024 * 1024)
-    has_a10 = has_a10_d111 or has_a10_d101
+    has_a10_d11 = has_a10_common and _file_min_size(a10_dir / "ygr_overlay_d11.tar", 50 * 1024 * 1024)
+    has_a10_d10 = has_a10_common and _file_min_size(a10_dir / "ygr_overlay_d10.tar", 50 * 1024 * 1024)
+    has_a10 = has_a10_d111 or has_a10_d101 or has_a10_d11 or has_a10_d10
     block_dir = build_dir / "engine/block"
     blocks = sorted([p.name for p in block_dir.glob("*.bin")]) if block_dir.is_dir() else []
     state_file = build_dir / ".install_state"
@@ -913,6 +1092,8 @@ def compute_workspace_status(root_dir: Path, dev_override: dict | None = None) -
     install_state_a10 = ""
     has_a10_bundle_d111 = False
     has_a10_bundle_d101 = False
+    has_a10_bundle_d11 = False
+    has_a10_bundle_d10 = False
     if a10_boot_dir.is_dir():
         for bsub in a10_boot_dir.iterdir():
             if not bsub.is_dir() or bsub.name.startswith((".", "_")):
@@ -922,6 +1103,10 @@ def compute_workspace_status(root_dir: Path, dev_override: dict | None = None) -
                 bval = bf.read_text(encoding="utf-8", errors="ignore").strip().lower() if bf.is_file() else "d111ap"
                 if bval == "d101ap":
                     has_a10_bundle_d101 = True
+                elif bval == "d11ap":
+                    has_a10_bundle_d11 = True
+                elif bval == "d10ap":
+                    has_a10_bundle_d10 = True
                 else:
                     has_a10_bundle_d111 = True
         dev_ecid = str(dev.get("ecid") or "").upper().removeprefix("0X").lstrip("0")
@@ -938,10 +1123,16 @@ def compute_workspace_status(root_dir: Path, dev_override: dict | None = None) -
         prep_ready = has_a10_d111
     elif dev.get("target_id") == "d101_ios18":
         prep_ready = has_a10_d101
+    elif dev.get("target_id") == "d11_ios18":
+        prep_ready = has_a10_d11
+    elif dev.get("target_id") == "d10_ios18":
+        prep_ready = has_a10_d10
+    elif dev.get("target_id") == "n66_ios16":
+        prep_ready = has_a9_n66
     elif dev.get("target_id") == "n71_ios16":
         prep_ready = has_a9
     else:
-        prep_ready = has_a9 or has_a10
+        prep_ready = has_a9 or has_a9_n66 or has_a10
     return {
         "version": read_version(root_dir),
         "platform": "macOS" if sys.platform == "darwin" else "Linux",
@@ -955,10 +1146,16 @@ def compute_workspace_status(root_dir: Path, dev_override: dict | None = None) -
         "prepare_ready": prep_ready,
         "prepare_ready_a9": has_a9,
         "prepare_ready_a9_install": has_a9_install,
+        "prepare_ready_a9_n66": has_a9_n66,
+        "prepare_ready_a9_n66_install": has_a9_n66_install,
         "prepare_ready_a10": has_a10_d111,
         "prepare_ready_a10_d101": has_a10_d101,
+        "prepare_ready_a10_d11": has_a10_d11,
+        "prepare_ready_a10_d10": has_a10_d10,
         "has_a10_bundle_d111": has_a10_bundle_d111,
         "has_a10_bundle_d101": has_a10_bundle_d101,
+        "has_a10_bundle_d11": has_a10_bundle_d11,
+        "has_a10_bundle_d10": has_a10_bundle_d10,
         "active_target": dev.get("target_id", ""),
         "boot_blocks": blocks,
         "has_boot_block": len(blocks) > 0,
@@ -983,7 +1180,10 @@ class BridgeState:
         self.starting_cmd: bool = False
         self.run_id: int = 0
         self.stopped_by_user: bool = False
-        self.last_dev_cache: dict = {"connected": False, "mode": "No device"}
+        self.last_dev_cache: dict = {"connected": False, "mode": "Disconnected", "supported": True, "poll_seq": 0}
+        self._dev_poll_seq: int = 0
+        self._dev_stop = threading.Event()
+        self._dev_wake = threading.Event()
         self.log_lines: list[dict] = []
         self.live_line: dict | None = None
         self.sse_clients: list[queue.Queue] = []
@@ -995,25 +1195,63 @@ class BridgeState:
         self.shim_dir = Path(tempfile.mkdtemp(prefix="yigitz_gui_shim_"))
         self.crash_cache_dir = Path(tempfile.mkdtemp(prefix="yigitz_gui_crash_"))
         self._setup_sudo_shim()
+        self._dev_thread = threading.Thread(target=self._device_monitor_loop, name="ygr-device-monitor", daemon=True)
+        self._dev_thread.start()
+
+    def _is_usb_busy(self) -> bool:
+        return (
+            (self.starting_cmd and self.running_cmd in USB_EXCLUSIVE_CMDS)
+            or (
+                self.proc is not None
+                and self.proc.poll() is None
+                and self.running_cmd in USB_EXCLUSIVE_CMDS
+            )
+        )
+
+    def wake_device_monitor(self) -> None:
+        self._dev_wake.set()
+
+    def _device_monitor_loop(self) -> None:
+        prev_sig = None
+        while not self._dev_stop.is_set():
+            with self.lock:
+                is_busy = self._is_usb_busy()
+                prev_snap = dict(self.last_dev_cache)
+            try:
+                dev = probe_usb_device(self.root_dir, passive_only=is_busy, prev=prev_snap)
+            except Exception:
+                dev = dict(prev_snap)
+            if is_busy:
+                dev["busy"] = True
+            else:
+                dev.pop("busy", None)
+            with self.lock:
+                self._dev_poll_seq += 1
+                dev["poll_seq"] = self._dev_poll_seq
+                self.last_dev_cache = dict(dev)
+            sig = (
+                bool(dev.get("connected")),
+                dev.get("mode", ""),
+                dev.get("target_id", ""),
+                dev.get("ecid", ""),
+                dev.get("board", ""),
+                dev.get("ios_version", ""),
+                dev.get("pwnd", ""),
+                bool(dev.get("busy", False)),
+            )
+            if sig != prev_sig:
+                prev_sig = sig
+                self.broadcast("device", {"device": dict(dev)})
+            interval = 0.75 if (is_busy or dev.get("mode") in ("Recovery", "DFU", "PongoOS")) else 1.5
+            self._dev_wake.wait(timeout=interval)
+            self._dev_wake.clear()
 
     def probe_device_safe(self) -> dict:
         with self.lock:
-            is_busy = (
-                (self.starting_cmd and self.running_cmd in USB_EXCLUSIVE_CMDS)
-                or (
-                    self.proc is not None
-                    and self.proc.poll() is None
-                    and self.running_cmd in USB_EXCLUSIVE_CMDS
-                )
-            )
-            cached = dict(self.last_dev_cache)
-        if is_busy:
-            cached["busy"] = True
-            return cached
-        dev = probe_usb_device(self.root_dir)
-        with self.lock:
-            self.last_dev_cache = dict(dev)
-        return dev
+            snap = dict(self.last_dev_cache)
+            if self._is_usb_busy():
+                snap["busy"] = True
+        return snap
 
     def _setup_sudo_shim(self) -> None:
         askpass = self.shim_dir / "askpass.sh"
@@ -1050,6 +1288,8 @@ class BridgeState:
         self.askpass_path = askpass
 
     def cleanup(self) -> None:
+        self._dev_stop.set()
+        self._dev_wake.set()
         self.stop_command(synchronous=True)
         shutil.rmtree(self.shim_dir, ignore_errors=True)
         shutil.rmtree(self.crash_cache_dir, ignore_errors=True)
@@ -1108,6 +1348,10 @@ class BridgeState:
         env["SUDO_ASKPASS"] = str(self.askpass_path)
         env["YIGITZRA1N_FROM_GUI"] = "1"
         env["YIGITZRA1N_MSG_CHECKED"] = "1"
+        if cmd != "update":
+            env["YIGITZRA1N_NO_UPDATE"] = "1"
+        else:
+            env.pop("YIGITZRA1N_NO_UPDATE", None)
         env["TERM"] = "xterm-256color"
 
         master_fd = -1
@@ -1259,6 +1503,7 @@ class BridgeState:
             if stopped and (not self.log_lines or "Stopped by user" not in str(self.log_lines[-1].get("line", ""))):
                 self.broadcast("log", {"run_id": run_id, "line": "[*] Stopped by user.", "partial": False, "is_err": False})
             self.broadcast("finished", {"run_id": run_id, "command": cmd, "exit_code": 130 if stopped else rc, "stopped": stopped})
+            self.wake_device_monitor()
 
     def send_stdin(self, text: str) -> bool:
         with self.lock:
@@ -1483,6 +1728,7 @@ def make_handler(state: BridgeState, ui_dir: Path):
                     sync_payload = {
                         "type": "sync",
                         "run_id": cur_run_id,
+                        "device": state.probe_device_safe(),
                         "lines": [str(h.get("line", "")) for h in hist],
                         "entries": [{"line": str(h.get("line", "")), "is_err": bool(h.get("is_err", False))} for h in hist],
                         "live": str(live.get("line", "")) if live is not None else None,
@@ -1540,8 +1786,21 @@ def make_handler(state: BridgeState, ui_dir: Path):
                     self._send_json(400, {"ok": False, "error": "irecovery not found"})
                     return
                 try:
-                    subprocess.Popen([irec, "-c", "reboot"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    self._send_json(200, {"ok": True})
+                    r = subprocess.run(
+                        [irec, "-c", "reboot"],
+                        capture_output=True,
+                        text=True,
+                        timeout=4.0,
+                    )
+                    state.wake_device_monitor()
+                    if r.returncode == 0:
+                        self._send_json(200, {"ok": True})
+                    else:
+                        err = (r.stderr or r.stdout or f"irecovery exited {r.returncode}").strip()
+                        self._send_json(502, {"ok": False, "error": err})
+                except subprocess.TimeoutExpired:
+                    state.wake_device_monitor()
+                    self._send_json(504, {"ok": False, "error": "irecovery reboot timed out"})
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})
                 return
@@ -2062,7 +2321,7 @@ def track_gui_first_run(root_dir: Path) -> None:
 
 
 def run_startup_auto_update(state: BridgeState) -> None:
-    if os.environ.get("YIGITZRA1N_NO_UPDATE") == "1":
+    if (state.root_dir / ".no_auto_update").exists() or os.environ.get("YIGITZRA1N_NO_UPDATE") == "1":
         return
     updater = state.root_dir / "scripts/self_update.py"
     if not updater.is_file():

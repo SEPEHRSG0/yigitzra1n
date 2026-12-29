@@ -800,7 +800,8 @@ def install_stage1_preboot(build_dir: str, boot_dir: str, ecid: str, iproxy_bin:
     finally:
         cli.close()
 
-def install_a10(build_dir: str, boot_dir: str, overlay_tar: str, iproxy_bin: str) -> None:
+def install_a10(build_dir: str, boot_dir: str, overlay_tar: str, iproxy_bin: str, board: str = "d111ap") -> None:
+    is_qc = board.lower() in ("d11ap", "d10ap")
     req_files = [
         overlay_tar,
         os.path.join(build_dir, "18images", "root.dmg"),
@@ -880,7 +881,8 @@ def install_a10(build_dir: str, boot_dir: str, overlay_tar: str, iproxy_bin: str
                 cli.put(os.path.join(boot_dir, "preboot.tar"), "/mnt8/preboot.tar")
                 cli.put(os.path.join(boot_dir, "cryptex.tar"), "/mnt8/cryptex.tar")
 
-                print("[5/7] Extracting overlay, preboot, cryptex & verifying Intel Baseband/FDR...", flush=True)
+                bb_label = "Qualcomm Mav16" if is_qc else "Intel ICE16"
+                print(f"[5/7] Extracting overlay, preboot, cryptex & verifying {bb_label} Baseband/FDR...", flush=True)
                 for d in (
                     "/mnt8/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin",
                     "/mnt8/Library/Audio/Tunings/J171",
@@ -898,18 +900,20 @@ def install_a10(build_dir: str, boot_dir: str, overlay_tar: str, iproxy_bin: str
                 cli.rename("/mnt8/private/var/staged_system_apps", "/mnt8/staged_system_apps")
 
                 bb_wired = 0
+                src_sub = "Mav16" if is_qc else "ICE16"
+                dst_sub = "Mav17" if is_qc else "ICE17"
                 for rel_bb in ("usr/local/standalone/firmware/Baseband", "usr/standalone/firmware/Baseband"):
                     bb_dir = f"/mnt6/{preboot_folder}/{rel_bb}"
-                    ice16_files = cli.listdir(f"{bb_dir}/ICE16", check=False)
-                    if not ice16_files:
+                    bb_files = cli.listdir(f"{bb_dir}/{src_sub}", check=False)
+                    if not bb_files:
                         continue
-                    cli.symlink("ICE16", f"{bb_dir}/ICE17", check=True)
-                    for fn in ice16_files:
-                        cli.symlink(f"ICE16/{fn}", f"{bb_dir}/{fn}", check=True)
+                    cli.symlink(src_sub, f"{bb_dir}/{dst_sub}", check=True)
+                    for fn in bb_files:
+                        cli.symlink(f"{src_sub}/{fn}", f"{bb_dir}/{fn}", check=True)
                         bb_wired += 1
-                    print(f"  [+] Verified & wired {len(ice16_files)} Intel ICE16 links in {rel_bb}", flush=True)
+                    print(f"  [+] Verified & wired {len(bb_files)} {bb_label} links in {rel_bb}", flush=True)
                 if bb_wired == 0:
-                    raise RuntimeError(f"No ICE16 baseband firmware found under /mnt6/{preboot_folder}; cellular would fail!")
+                    raise RuntimeError(f"No {src_sub} baseband firmware found under /mnt6/{preboot_folder}; cellular would fail!")
 
                 if not hw_dev:
                     raise RuntimeError("APFS Hardware volume not found; cannot wire FactoryData calibration links")
@@ -918,19 +922,21 @@ def install_a10(build_dir: str, boot_dir: str, overlay_tar: str, iproxy_bin: str
                     fd_dir = "/mnt5/FactoryData/System/Library/Caches/com.apple.factorydata"
                     fd_entries = cli.listdir(fd_dir, check=True)
                     linked = 0
-                    existing_65 = sum(
+                    src_chip = "0003B0E1" if is_qc else "00000060"
+                    dst_chip = "009540E1" if is_qc else "00000065"
+                    existing_dst = sum(
                         1 for fn in fd_entries
-                        if fn.startswith(("bbcl-00000065-", "bbpc-00000065-", "bbpv-00000065-"))
+                        if fn.startswith((f"bbcl-{dst_chip}-", f"bbpc-{dst_chip}-", f"bbpv-{dst_chip}-"))
                     )
                     for fn in fd_entries:
-                        for pref in ("bbcl-00000060-", "bbpc-00000060-", "bbpv-00000060-"):
+                        for pref in (f"bbcl-{src_chip}-", f"bbpc-{src_chip}-", f"bbpv-{src_chip}-"):
                             if fn.startswith(pref):
-                                dst_name = pref.replace("00000060", "00000065") + fn[len(pref):]
+                                dst_name = pref.replace(src_chip, dst_chip) + fn[len(pref):]
                                 cli.symlink(fn, f"{fd_dir}/{dst_name}", check=True)
                                 linked += 1
-                    if linked == 0 and existing_65 == 0:
-                        raise RuntimeError(f"No 00000060 or 00000065 baseband calibration files found in {fd_dir}!")
-                    print(f"  [+] Verified & wired {linked} FactoryData calibration links (existing_65={existing_65})", flush=True)
+                    if linked == 0 and existing_dst == 0:
+                        raise RuntimeError(f"No {src_chip} or {dst_chip} baseband calibration files found in {fd_dir}!")
+                    print(f"  [+] Verified & wired {linked} FactoryData calibration links ({src_chip}->{dst_chip}, existing={existing_dst})", flush=True)
                 finally:
                     cli.exec(["/sbin/umount", "/mnt5"], check=False)
             finally:
@@ -972,9 +978,9 @@ if __name__ == "__main__":
     ap.add_argument("--iproxy", required=True)
     ap.add_argument("--stage1-preboot-only", action="store_true")
     ap.add_argument("--ecid", default="")
-    ap.add_argument("--board", default="d111ap", choices=["d111ap", "d101ap"])
+    ap.add_argument("--board", default="d111ap", choices=["d111ap", "d101ap", "d11ap", "d10ap"])
     args = ap.parse_args()
     if args.stage1_preboot_only:
         install_stage1_preboot(args.build_dir, args.boot_dir, args.ecid, args.iproxy, board=args.board)
     else:
-        install_a10(args.build_dir, args.boot_dir, args.overlay, args.iproxy)
+        install_a10(args.build_dir, args.boot_dir, args.overlay, args.iproxy, board=args.board)

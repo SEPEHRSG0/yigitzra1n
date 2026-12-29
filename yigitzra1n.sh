@@ -21,6 +21,9 @@ _append_path_profile() {
 }
 
 ensure_global_launcher_and_path() {
+  if [[ -f "$ROOT_DIR/.no_auto_update" ]]; then
+    return 0
+  fi
   local bin_dir="${YIGITZRA1N_BIN_DIR:-$HOME/.local/bin}"
   local global_bin="$bin_dir/yigitzra1n"
   local escaped_root=""
@@ -393,7 +396,7 @@ Options:
   --skip-download    Fail instead of downloading missing IPSWs/assets
   --no-update        Skip automatic GitHub update check on startup
   --show-errors      Show full Python/shell error tracebacks in output
-  --target TARGET    Device target: auto (default), n71_ios16 (6s iOS 16.7.16), d111_ios18 (7 Plus iOS 18.7.12), d101_ios18 (7 Intel iOS 18.7.12, experimental)
+  --target TARGET    Device target: auto (default), n71_ios16 (6s), n66_ios16 (6s Plus), d111_ios18 (7 Plus Intel), d101_ios18 (7 Intel, exp.), d11_ios18 (7 Plus Qualcomm, exp.), d10_ios18 (7 Qualcomm, exp.)
   --force            Override unsupported CPID safety guard
 EOF
 }
@@ -467,6 +470,18 @@ resolve_update_python() {
 
 run_self_update() {
   local mode="${1:-auto}"
+  if [[ -f "$ROOT_DIR/.no_auto_update" || "${YIGITZRA1N_NO_UPDATE:-0}" == "1" ]]; then
+    if [[ "$mode" == "version" ]]; then
+      local local_ver="unknown"
+      [[ -f "$ROOT_DIR/VERSION" ]] && local_ver="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo unknown)"
+      echo "Installed version : ${local_ver}"
+      echo "Install path      : $ROOT_DIR"
+      echo "Latest version    : auto-update disabled"
+    elif [[ "$mode" == "apply" || "$mode" == "check" ]]; then
+      echo "[=] Auto-update is disabled."
+    fi
+    return 0
+  fi
   local py_bin=""
   local updater="$ROOT_DIR/scripts/self_update.py"
   [[ -f "$updater" ]] || return 0
@@ -527,6 +542,9 @@ fi
 if [[ "$CMD" == "update" ]]; then
   run_self_update "apply"
   upd_exit=$?
+  if [[ -f "$ROOT_DIR/.no_auto_update" || "${YIGITZRA1N_NO_UPDATE:-0}" == "1" ]]; then
+    exit "$upd_exit"
+  fi
   if [[ "$upd_exit" -eq 0 && "${YIGITZRA1N_POST_UPDATE:-0}" != "1" ]]; then
     exec env YIGITZRA1N_POST_UPDATE=1 YIGITZRA1N_NO_UPDATE=1 bash "$ROOT_DIR/yigitzra1n.sh" _post-update --no-update
   fi
@@ -987,22 +1005,23 @@ maybe_enter_recovery_from_ios() {
 }
 
 try_confirm_dfu() {
-  if [[ "${RESOLVED_TARGET:-n71_ios16}" == "d111_ios18" || "${RESOLVED_TARGET:-n71_ios16}" == "d101_ios18" ]]; then
+  if [[ "${RESOLVED_TARGET:-n71_ios16}" == "d111_ios18" || "${RESOLVED_TARGET:-n71_ios16}" == "d101_ios18" || "${RESOLVED_TARGET:-n71_ios16}" == "d11_ios18" || "${RESOLVED_TARGET:-n71_ios16}" == "d10_ios18" ]]; then
     local irec
     irec="$(find_irecovery_bin)"
     local q=""
     q="$("$irec" -q 2>/dev/null || true)"
+    local want_bdid="0x0e" want_desc="iPhone 7 Plus Intel D111, BDID 0x0e"
     if [[ "$RESOLVED_TARGET" == "d101_ios18" ]]; then
-      if echo "$q" | grep -qi "CPID: 0x8010" && echo "$q" | grep -qi "BDID: 0x0c"; then
-        return 0
-      fi
-      echo "  [!] DFU handle dropped or wrong device (expected iPhone 7 Intel D101, BDID 0x0c). Hold POWER + VOLUME DOWN for ~10s to reset, then enter DFU again."
-    else
-      if echo "$q" | grep -qi "CPID: 0x8010" && echo "$q" | grep -qi "BDID: 0x0e"; then
-        return 0
-      fi
-      echo "  [!] DFU handle dropped or wrong device (expected iPhone 7 Plus Intel D111, BDID 0x0e). Hold POWER + VOLUME DOWN for ~10s to reset, then enter DFU again."
+      want_bdid="0x0c"; want_desc="iPhone 7 Intel D101, BDID 0x0c"
+    elif [[ "$RESOLVED_TARGET" == "d11_ios18" ]]; then
+      want_bdid="0x0a"; want_desc="iPhone 7 Plus Qualcomm D11, BDID 0x0a"
+    elif [[ "$RESOLVED_TARGET" == "d10_ios18" ]]; then
+      want_bdid="0x08"; want_desc="iPhone 7 Qualcomm D10, BDID 0x08"
     fi
+    if echo "$q" | grep -qi "CPID: 0x8010" && echo "$q" | grep -qi "BDID: ${want_bdid}"; then
+      return 0
+    fi
+    echo "  [!] DFU handle dropped or wrong device (expected ${want_desc}). Hold POWER + VOLUME DOWN for ~10s to reset, then enter DFU again."
     sleep 1
     return 1
   fi
@@ -1023,7 +1042,7 @@ prompt_dfu() {
   local irec
   irec="$(find_irecovery_bin)"
   local is_a10=0
-  local dev_label="iPhone 6s"
+  local dev_label="${A9_LABEL:-iPhone 6s}"
   local sec_btn="HOME"
   if [[ "${RESOLVED_TARGET:-n71_ios16}" == "d111_ios18" ]]; then
     is_a10=1
@@ -1031,7 +1050,15 @@ prompt_dfu() {
     sec_btn="VOLUME DOWN"
   elif [[ "${RESOLVED_TARGET:-n71_ios16}" == "d101_ios18" ]]; then
     is_a10=1
-    dev_label="iPhone 7 (Experimental)"
+    dev_label="iPhone 7 Intel (Experimental)"
+    sec_btn="VOLUME DOWN"
+  elif [[ "${RESOLVED_TARGET:-n71_ios16}" == "d11_ios18" ]]; then
+    is_a10=1
+    dev_label="iPhone 7 Plus Qualcomm (Experimental)"
+    sec_btn="VOLUME DOWN"
+  elif [[ "${RESOLVED_TARGET:-n71_ios16}" == "d10_ios18" ]]; then
+    is_a10=1
+    dev_label="iPhone 7 Qualcomm (Experimental)"
     sec_btn="VOLUME DOWN"
   fi
 
@@ -1278,15 +1305,15 @@ cmd_prepare() {
   check_connected_device_early "$FORCE"
 
   TELEMETRY_STEP="PREPARE_2_ASSETS"
-  echo ">>> [yigitzra1n 2/7] Fetching / verifying 3 stock Apple IPSWs & open-source tools..."
-  local fetch_args=(--ipsw-dir "$IPSW_DIR")
+  echo ">>> [yigitzra1n 2/7] Fetching / verifying 3 stock Apple IPSWs & open-source tools (${A9_LABEL})..."
+  local fetch_args=(--ipsw-dir "$IPSW_DIR" --target "$RESOLVED_TARGET")
   [[ "$SKIP_DOWNLOAD" -eq 1 ]] && fetch_args+=(--skip-download)
   bash "$ROOT_DIR/scripts/01_fetch_assets.sh" "${fetch_args[@]}"
 
   local ipsw_1588 ipsw_ipad5 ipsw_ip8
-  ipsw_1588="$(find_ipsw "$IPSW_6S_1588_GLOB")"
+  ipsw_1588="$(find_ipsw "$A9_IPSW_1588_GLOB")"
   ipsw_ipad5="$(find_ipsw "$IPSW_IPAD5_16716_GLOB")"
-  ipsw_ip8="$(find_ipsw "$IPSW_IP8_16716_GLOB")"
+  ipsw_ip8="$(find_ipsw "$A9_IPSW_IP8_GLOB")"
 
   TELEMETRY_STEP="PREPARE_3_BUILD"
   echo ">>> [yigitzra1n 3/7] Compiling host helpers, PongoOS hw_init + bootlogo module & iOS binaries..."
@@ -1294,36 +1321,49 @@ cmd_prepare() {
 
   TELEMETRY_STEP="PREPARE_4_ENGINE"
   echo ">>> [yigitzra1n 4/7] Preparing local restore/boot engine & extracting PongoOS modules..."
-  telemetry_run_py "02_patch_engine.py" \
-    --raw-dir "$ROOT_DIR/.cache/engine/raw" \
-    --out-dir "$ENGINE_DIR" \
-    --api-dir "$LOCAL_API_DIR" \
-    --ipsw-1588 "$ipsw_1588"
+  local eng_args=(
+    --raw-dir "$ROOT_DIR/.cache/engine/raw"
+    --out-dir "$ENGINE_DIR"
+    --api-dir "$LOCAL_API_DIR"
+  )
+  if [[ "$A9_MODEL" == "n66" ]]; then
+    eng_args+=(--ipsw-6sp-1588 "$ipsw_1588")
+    local existing_6s=""
+    existing_6s="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_6S_1588_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
+    [[ -n "$existing_6s" ]] && eng_args+=(--ipsw-1588 "$existing_6s")
+  else
+    eng_args+=(--ipsw-1588 "$ipsw_1588")
+  fi
+  telemetry_run_py "02_patch_engine.py" "${eng_args[@]}"
 
   TELEMETRY_STEP="PREPARE_5_KERNEL_DT"
-  echo ">>> [yigitzra1n 5/7] Building kernelcache & DeviceTree from stock IPSWs..."
+  echo ">>> [yigitzra1n 5/7] Building kernelcache & DeviceTree from stock IPSWs (${A9_LABEL})..."
+  mkdir -p "$A9_OUT_DIR"
   local kpf_args=(
     --ipsw-1588 "$ipsw_1588"
     --ipsw-ipad5 "$ipsw_ipad5"
-    --out "$BUILD_DIR/kernelcache.release.n71.im4p"
+    --board "$A9_MODEL_LOW"
+    --model "$A9_MODEL"
+    --out "$A9_KC_PATH"
   )
   [[ "$SKIP_SSV" -eq 1 ]] && kpf_args+=(--skip-ssv)
   telemetry_run_py "03_build_kernel.py" "${kpf_args[@]}"
-  printf 'n71_v7_s2r_display_sn2400\n' > "$BUILD_DIR/.kernel_rev"
+  printf '%s\n' "$A9_KC_WANT_REV" > "$A9_KC_REV_FILE"
 
   telemetry_run_py "04_build_dtree.py" \
     --ipsw-1588 "$ipsw_1588" \
     --ipsw-ipad5 "$ipsw_ipad5" \
-    --out "$BUILD_DIR/DeviceTree.n71map.im4p" \
-    --out-ramdisk "$BUILD_DIR/DeviceTree.n71map_ramdisk.im4p"
+    --board "$A9_BOARD_MAP" \
+    --out "$A9_OUT_DIR/DeviceTree.${A9_BOARD_MAP}.im4p" \
+    --out-ramdisk "$A9_OUT_DIR/DeviceTree.${A9_BOARD_MAP}_ramdisk.im4p"
 
   telemetry_run_py "04_build_dtree.py" \
     --ipsw-1588 "$ipsw_1588" \
     --ipsw-ipad5 "$ipsw_ipad5" \
-    --board n71ap \
-    --out "$BUILD_DIR/DeviceTree.n71ap.im4p" \
-    --out-ramdisk "$BUILD_DIR/DeviceTree.n71ap_ramdisk.im4p"
-  printf 'n71_j71_v5_s2r_display_sn2400_usbchg\n' > "$BUILD_DIR/.n71ap_dt_rev"
+    --board "$A9_BOARD_AP" \
+    --out "$A9_OUT_DIR/DeviceTree.${A9_BOARD_AP}.im4p" \
+    --out-ramdisk "$A9_OUT_DIR/DeviceTree.${A9_BOARD_AP}_ramdisk.im4p"
+  printf '%s\n' "$A9_DT_WANT_REV" > "$A9_DT_REV_FILE"
 
   TELEMETRY_STEP="PREPARE_6_RAMDISK"
   echo ">>> [yigitzra1n 6/7] Building Restore & SSH RamDisks..."
@@ -1338,11 +1378,11 @@ cmd_prepare() {
 
   export TELEMETRY_STEP="PREPARE_7_ROOTFS"
   if [[ "$(uname -s)" == "Darwin" ]]; then
-    echo ">>> [yigitzra1n 7/7] Building Hybrid iOS 16.7.16 RootFS & staging restore directory (requires sudo)..."
+    echo ">>> [yigitzra1n 7/7] Building Hybrid iOS 16.7.16 RootFS & staging restore directory (${A9_LABEL}, requires sudo)..."
   else
-    echo ">>> [yigitzra1n 7/7] Building Hybrid iOS 16.7.16 RootFS & staging restore directory..."
+    echo ">>> [yigitzra1n 7/7] Building Hybrid iOS 16.7.16 RootFS & staging restore directory (${A9_LABEL})..."
   fi
-  IPSW_DIR="$IPSW_DIR" bash "$ROOT_DIR/scripts/06_build_rootfs.sh"
+  IPSW_DIR="$IPSW_DIR" YIGITZRA1N_TARGET_MODEL="$A9_MODEL" bash "$ROOT_DIR/scripts/06_build_rootfs.sh" --target "$RESOLVED_TARGET"
 
   local prep_dur=0
   if [[ "${prep_start_ts:-0}" -gt 0 ]]; then
@@ -1351,14 +1391,20 @@ cmd_prepare() {
   fi
   TELEMETRY_DURATION_S="$prep_dur" telemetry_send "install_success" "prepare" "PREPARE_DONE" "yigitzra1n.sh" "$LINENO" 0 "prepared" ""
   echo ""
-  echo "[+] yigitzra1n preparation complete! Everything is verified in $BUILD_DIR."
-  echo "    Next step: Ensure your iPhone 6s is on iOS 15.8.8, then run:"
-  echo "      ./yigitzra1n.sh install"
+  echo "[+] yigitzra1n preparation complete! Everything is verified in $A9_OUT_DIR."
+  echo "    Next step: Ensure your ${A9_LABEL} is on iOS 15.8.8, then run:"
+  echo "      ./yigitzra1n.sh install --target $RESOLVED_TARGET"
 }
 
 ensure_patched_engine() {
   local rev_file="$ENGINE_DIR/.patch_rev"
-  if [[ -f "$rev_file" && "$(tr -d '[:space:]' < "$rev_file" 2>/dev/null || true)" == "v6_sep_xfb" ]]; then
+  local need_api=0
+  if [[ "$A9_MODEL" == "n66" ]]; then
+    [[ -f "$LOCAL_API_DIR/device/iPhone8,2" && -e "$LOCAL_API_DIR/local_6sp_1588.ipsw" ]] || need_api=1
+  else
+    [[ -f "$LOCAL_API_DIR/device/iPhone8,1" && -e "$LOCAL_API_DIR/local_1588.ipsw" ]] || need_api=1
+  fi
+  if [[ "$need_api" -eq 0 && -f "$rev_file" && "$(tr -d '[:space:]' < "$rev_file" 2>/dev/null || true)" == "v6_sep_xfb" ]]; then
     if [[ "$(uname -s)" == "Darwin" ]]; then
       local eb
       for eb in "$ENGINE_DIR/bin/engine_helper" "$ENGINE_DIR/bin/engine_boot" "$ENGINE_DIR/bin/engine_ramdisk" "$ENGINE_DIR/bin/engine_restore"; do
@@ -1371,32 +1417,40 @@ ensure_patched_engine() {
   fi
   local raw_dir="$ROOT_DIR/.cache/engine/raw"
   local f15=""
-  f15="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_6S_1588_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
+  f15="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$A9_IPSW_1588_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
   if [[ -d "$raw_dir" && -n "$f15" ]]; then
-    echo "[*] Updating engine patches..."
-    telemetry_run_py "02_patch_engine.py" \
-      --raw-dir "$raw_dir" \
-      --out-dir "$ENGINE_DIR" \
-      --api-dir "$LOCAL_API_DIR" \
-      --ipsw-1588 "$f15"
+    echo "[*] Updating engine patches (${A9_LABEL})..."
+    local eng_args=(--raw-dir "$raw_dir" --out-dir "$ENGINE_DIR" --api-dir "$LOCAL_API_DIR")
+    if [[ "$A9_MODEL" == "n66" ]]; then
+      eng_args+=(--ipsw-6sp-1588 "$f15")
+      local f6s=""
+      f6s="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_6S_1588_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
+      [[ -n "$f6s" ]] && eng_args+=(--ipsw-1588 "$f6s")
+    else
+      eng_args+=(--ipsw-1588 "$f15")
+    fi
+    telemetry_run_py "02_patch_engine.py" "${eng_args[@]}"
   fi
 }
 
 ensure_patched_kernel() {
-  local rev_file="$BUILD_DIR/.kernel_rev"
-  local want_rev="n71_v7_s2r_display_sn2400"
+  local rev_file="$A9_KC_REV_FILE"
+  local want_rev="$A9_KC_WANT_REV"
   local cur_rev=""
   [[ -f "$rev_file" ]] && cur_rev="$(tr -d '[:space:]' < "$rev_file" 2>/dev/null || true)"
-  local kc_path="$BUILD_DIR/kernelcache.release.n71.im4p"
+  local kc_path="$A9_KC_PATH"
   if [[ ! -f "$kc_path" || "$cur_rev" != "$want_rev" ]]; then
     local f15 f16
-    f15="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_6S_1588_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
+    f15="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$A9_IPSW_1588_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
     f16="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_IPAD5_16716_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
     if [[ -n "$f15" && -n "$f16" ]]; then
-      echo "[*] Updating patched kernelcache (S2R deep sleep + Display/Touch + native SN2400)..."
+      mkdir -p "$A9_OUT_DIR"
+      echo "[*] Updating patched kernelcache (${A9_LABEL}: S2R deep sleep + Display/Touch + native SN2400)..."
       local kpf_args=(
         --ipsw-1588 "$f15"
         --ipsw-ipad5 "$f16"
+        --board "$A9_MODEL_LOW"
+        --model "$A9_MODEL"
         --out "$kc_path"
       )
       [[ "$SKIP_SSV" -eq 1 ]] && kpf_args+=(--skip-ssv)
@@ -1406,7 +1460,7 @@ ensure_patched_kernel() {
   fi
   if [[ -f "$kc_path" && -d "$HYBRID_DIR" ]]; then
     local dst_kc
-    for dst_kc in "$HYBRID_DIR/kernelcache.release.n71" "$HYBRID_DIR/kernelcache.release.ipad6f"; do
+    for dst_kc in "$HYBRID_DIR/$A9_KC_NAME" "$HYBRID_DIR/kernelcache.release.ipad6f"; do
       if [[ -f "$dst_kc" ]] && ! cmp -s "$kc_path" "$dst_kc"; then
         cp -f "$kc_path" "$dst_kc"
         echo "[+] Staged updated $(basename "$dst_kc") in $HYBRID_DIR"
@@ -1416,60 +1470,61 @@ ensure_patched_kernel() {
 }
 
 ensure_n71ap_devicetree() {
-  local rev_file="$BUILD_DIR/.n71ap_dt_rev"
-  local want_rev="n71_j71_v5_s2r_display_sn2400_usbchg"
+  local rev_file="$A9_DT_REV_FILE"
+  local want_rev="$A9_DT_WANT_REV"
   local cur_rev=""
   [[ -f "$rev_file" ]] && cur_rev="$(tr -d '[:space:]' < "$rev_file" 2>/dev/null || true)"
-  if [[ ! -f "$BUILD_DIR/DeviceTree.n71map.im4p" || ! -f "$BUILD_DIR/DeviceTree.n71ap.im4p" || "$cur_rev" != "$want_rev" ]]; then
+  if [[ ! -f "$A9_OUT_DIR/DeviceTree.${A9_BOARD_MAP}.im4p" || ! -f "$A9_OUT_DIR/DeviceTree.${A9_BOARD_AP}.im4p" || "$cur_rev" != "$want_rev" ]]; then
     local f15 f16
-    f15="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_6S_1588_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
+    f15="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$A9_IPSW_1588_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
     f16="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_IPAD5_16716_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
     if [[ -n "$f15" && -n "$f16" ]]; then
-      echo "[*] Building DeviceTree for TSMC & Samsung A9 (N71mAP / N71AP)..."
+      mkdir -p "$A9_OUT_DIR"
+      echo "[*] Building DeviceTree for TSMC & Samsung A9 (${A9_BOARDS_LABEL})..."
       telemetry_run_py "04_build_dtree.py" \
         --ipsw-1588 "$f15" \
         --ipsw-ipad5 "$f16" \
-        --board n71map \
-        --out "$BUILD_DIR/DeviceTree.n71map.im4p" \
-        --out-ramdisk "$BUILD_DIR/DeviceTree.n71map_ramdisk.im4p"
+        --board "$A9_BOARD_MAP" \
+        --out "$A9_OUT_DIR/DeviceTree.${A9_BOARD_MAP}.im4p" \
+        --out-ramdisk "$A9_OUT_DIR/DeviceTree.${A9_BOARD_MAP}_ramdisk.im4p"
       telemetry_run_py "04_build_dtree.py" \
         --ipsw-1588 "$f15" \
         --ipsw-ipad5 "$f16" \
-        --board n71ap \
-        --out "$BUILD_DIR/DeviceTree.n71ap.im4p" \
-        --out-ramdisk "$BUILD_DIR/DeviceTree.n71ap_ramdisk.im4p"
+        --board "$A9_BOARD_AP" \
+        --out "$A9_OUT_DIR/DeviceTree.${A9_BOARD_AP}.im4p" \
+        --out-ramdisk "$A9_OUT_DIR/DeviceTree.${A9_BOARD_AP}_ramdisk.im4p"
       printf '%s\n' "$want_rev" > "$rev_file"
     fi
   fi
   local b d
-  for b in n71map n71ap; do
-    if [[ -f "$BUILD_DIR/DeviceTree.${b}.im4p" ]]; then
-      for d in "$BUILD_DIR/hybrid_ipsw/Firmware/all_flash" "$BUILD_DIR/ssh_ramdisk_ipsw/Firmware/all_flash"; do
-        if [[ -d "$d" ]] && ! cmp -s "$BUILD_DIR/DeviceTree.${b}.im4p" "$d/DeviceTree.${b}.im4p"; then
-          cp -f "$BUILD_DIR/DeviceTree.${b}.im4p" "$d/DeviceTree.${b}.im4p"
+  for b in "$A9_BOARD_MAP" "$A9_BOARD_AP"; do
+    if [[ -f "$A9_OUT_DIR/DeviceTree.${b}.im4p" ]]; then
+      for d in "$HYBRID_DIR/Firmware/all_flash" "$SSH_RD_IPSW_DIR/Firmware/all_flash"; do
+        if [[ -d "$d" ]] && ! cmp -s "$A9_OUT_DIR/DeviceTree.${b}.im4p" "$d/DeviceTree.${b}.im4p"; then
+          cp -f "$A9_OUT_DIR/DeviceTree.${b}.im4p" "$d/DeviceTree.${b}.im4p"
           echo "[+] Staged patched DeviceTree.${b}.im4p in $d"
         fi
       done
     fi
   done
 
-  # Ensure Samsung A9 (N71AP) iBoot.n71.RELEASE.im4p is decrypted & patched (iBootpatch2 -R) in existing builds too.
-  local n71_key="5EC0997070B22C6CE066721686B7DFB3FFD2F42EED5ACF9BEC1AA86BB34BFB88E7AD4A5DFAB554D263049F00779EB22F"
+  # Ensure Samsung A9 (N71AP / N66AP) iBoot.<model>.RELEASE.im4p is decrypted & patched (iBootpatch2 -R) in existing builds too.
+  local ib_key="$A9_IBOOT_SAMSUNG_KEY"
   local img4_bin="$BUILD_DIR/host_bin/img4"
   local ibp_bin="$BUILD_DIR/host_bin/iBootpatch2"
-  if [[ -x "$img4_bin" && -x "$ibp_bin" ]]; then
-    for d in "$BUILD_DIR/hybrid_ipsw/Firmware/all_flash" "$BUILD_DIR/ssh_ramdisk_ipsw/Firmware/all_flash"; do
-      local ib_n71="$d/iBoot.n71.RELEASE.im4p"
-      if [[ -f "$ib_n71" ]] && ! grep -aq "iBootStage2" "$ib_n71" 2>/dev/null; then
-        echo "[*] Patching encrypted Samsung A9 iBoot.n71.RELEASE.im4p in $d..."
-        local tmp_dec="$BUILD_DIR/.tmp/iBoot.n71.dec"
-        local tmp_pat="$BUILD_DIR/.tmp/iBoot.n71.patched"
-        if "$img4_bin" -i "$ib_n71" -o "$tmp_dec" -k "$n71_key" >/dev/null 2>&1 \
+  if [[ -n "$ib_key" && -x "$img4_bin" && -x "$ibp_bin" ]]; then
+    for d in "$HYBRID_DIR/Firmware/all_flash" "$SSH_RD_IPSW_DIR/Firmware/all_flash"; do
+      local ib_file="$d/iBoot.${A9_MODEL_LOW}.RELEASE.im4p"
+      if [[ -f "$ib_file" ]] && ! grep -aq "iBootStage2" "$ib_file" 2>/dev/null; then
+        echo "[*] Patching encrypted Samsung A9 iBoot.${A9_MODEL_LOW}.RELEASE.im4p in $d..."
+        local tmp_dec="$BUILD_DIR/.tmp/iBoot.${A9_MODEL_LOW}.dec"
+        local tmp_pat="$BUILD_DIR/.tmp/iBoot.${A9_MODEL_LOW}.patched"
+        if "$img4_bin" -i "$ib_file" -o "$tmp_dec" -k "$ib_key" >/dev/null 2>&1 \
           && "$ibp_bin" -R -i "$tmp_dec" -o "$tmp_pat" >/dev/null 2>&1 \
-          && "$img4_bin" -i "$tmp_pat" -o "$ib_n71" -A -T ibot >/dev/null 2>&1; then
-          echo "[+] Patched iBoot.n71.RELEASE.im4p (iBootpatch2 -R) in $d"
+          && "$img4_bin" -i "$tmp_pat" -o "$ib_file" -A -T ibot >/dev/null 2>&1; then
+          echo "[+] Patched iBoot.${A9_MODEL_LOW}.RELEASE.im4p (iBootpatch2 -R) in $d"
         else
-          echo "[!] Warning: could not patch iBoot.n71.RELEASE.im4p in $d" >&2
+          echo "[!] Warning: could not patch iBoot.${A9_MODEL_LOW}.RELEASE.im4p in $d" >&2
         fi
         rm -f "$tmp_dec" "$tmp_pat"
       fi
@@ -1518,22 +1573,22 @@ cmd_install() {
   check_macos_host
   check_cli_tools
   ensure_python_venv
-  [[ -d "$BUILD_DIR/hybrid_ipsw" && -f "$BUILD_DIR/hybrid_ipsw/098-68805-067.dmg" ]] || {
-    echo "[ERROR] Build outputs missing. Run './yigitzra1n.sh prepare' first." >&2
+  [[ -d "$HYBRID_DIR" && -f "$HYBRID_DIR/$A9_OS_DMG" ]] || {
+    echo "[ERROR] Build outputs missing ($HYBRID_DIR/$A9_OS_DMG). Run './yigitzra1n.sh prepare --target $RESOLVED_TARGET' first." >&2
     exit 1
   }
   ensure_patched_engine
   ensure_n71ap_devicetree
   local ipsw_1588=""
-  ipsw_1588="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_6S_1588_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
+  ipsw_1588="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$A9_IPSW_1588_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
   if [[ -z "$ipsw_1588" ]]; then
-    echo "[ERROR] Missing stock iOS 15.8.8 IPSW in $IPSW_DIR. Run './yigitzra1n.sh prepare' first." >&2
+    echo "[ERROR] Missing stock ${A9_LABEL} iOS 15.8.8 IPSW in $IPSW_DIR. Run './yigitzra1n.sh prepare --target $RESOLVED_TARGET' first." >&2
     telemetry_send "install_fail" "install" "$TELEMETRY_STEP" "yigitzra1n.sh" "$LINENO" 1 "missing_1588_ipsw" "Missing iOS 15.8.8 IPSW in $IPSW_DIR"
     telemetry_mark_reported
     exit 1
   fi
   local ipsw_rc=0
-  python3 "$ROOT_DIR/scripts/verify_ipsw.py" "$ipsw_1588" "iPhone 6s (15.8.8) IPSW" || ipsw_rc=$?
+  python3 "$ROOT_DIR/scripts/verify_ipsw.py" "$ipsw_1588" "${A9_LABEL} (15.8.8) IPSW" || ipsw_rc=$?
   if [[ "$ipsw_rc" -ne 0 ]]; then
     local ipsw_reason="invalid_ipsw_zip"
     [[ "$ipsw_rc" -eq 21 ]] && ipsw_reason="invalid_ipsw_alias"
@@ -1558,7 +1613,7 @@ cmd_install() {
   fi
 
   echo "======================================================================"
-  echo "  yigitzra1n — iOS 16.7.16 Guided Installation (iPhone 6s N71AP / N71mAP)"
+  echo "  yigitzra1n — iOS 16.7.16 Guided Installation (${A9_LABEL} ${A9_BOARDS_LABEL})"
   echo "======================================================================"
   echo "  WARNING: This erases all user data on the device."
   echo "  Prerequisite: Device must currently be running iOS 15.8.8 (19H422)."
@@ -1614,7 +1669,7 @@ cmd_install() {
       echo "[*] Entering pwnDFU..."
       if enter_pwndfu_clean; then
         echo "[*] Acquiring A9 SHC boot block for hybrid iOS 16.7.16..."
-        if run_engine_with_fast_dns ./bin/engine_restore -y --allow-unsupport --get-shcblock "$BUILD_DIR/hybrid_ipsw"; then
+        if run_engine_with_fast_dns ./bin/engine_restore -y --allow-unsupport --get-shcblock "$HYBRID_DIR"; then
           boot_blk="$(ls -t "$ENGINE_DIR/block"/*restore-shcblock*.bin "$ENGINE_DIR/block"/*shcblock*.bin 2>/dev/null | head -n 1 || true)"
         fi
       fi
@@ -1670,7 +1725,7 @@ cmd_install() {
         mkdir -p "$LOCAL_API_DIR"
         printf '%s\n' "$tss_hash_tmp" > "$LOCAL_API_DIR/.tss_hash_out"
         if YIGITZRA1N_TSS_HASH_OUT="$tss_hash_tmp" \
-          run_engine_with_fast_dns ./bin/engine_restore -y -o --allow-unsupport "$restore_blk_flag" "$boot_blk" "$BUILD_DIR/hybrid_ipsw"; then
+          run_engine_with_fast_dns ./bin/engine_restore -y -o --allow-unsupport "$restore_blk_flag" "$boot_blk" "$HYBRID_DIR"; then
           rm -f "$LOCAL_API_DIR/.tss_hash_out"
           echo "[+] Hybrid iOS 16.7.16 NAND restore completed!"
           if [[ -s "$tss_hash_tmp" ]]; then
@@ -1809,7 +1864,7 @@ PY
       prompt_dfu "STEP 3/3 — Capture PTE Boot Block (DFU #3)"
       echo "[*] Acquiring A9 PTE boot block via iBSS/iBEC PongoOS (no NAND iBoot dependency)..."
       if enter_pwndfu_clean; then
-        if run_engine_with_fast_dns ./bin/engine_restore -y --allow-unsupport --load-shcblock "$post_shc" --get-pteblock "$BUILD_DIR/hybrid_ipsw"; then
+        if run_engine_with_fast_dns ./bin/engine_restore -y --allow-unsupport --load-shcblock "$post_shc" --get-pteblock "$HYBRID_DIR"; then
           pte_blk="$(ls -t "$ENGINE_DIR/block"/*pteblock*.bin 2>/dev/null | head -n 1 || true)"
         fi
       fi
@@ -1857,8 +1912,8 @@ cmd_boot() {
   check_macos_host
   check_cli_tools
   ensure_python_venv
-  [[ -d "$BUILD_DIR/hybrid_ipsw/Firmware/all_flash" && -f "$BUILD_DIR/kernelcache.release.n71.im4p" && -f "$BUILD_DIR/DeviceTree.n71map.im4p" && -f "$BUILD_DIR/bin/hw_init_probe.bin" ]] || {
-    echo "[ERROR] Build outputs missing (need hybrid_ipsw/Firmware/all_flash, kernelcache.release.n71.im4p, DeviceTree.n71map.im4p, bin/hw_init_probe.bin). Run './yigitzra1n.sh prepare' first." >&2
+  [[ -d "$HYBRID_DIR/Firmware/all_flash" && -f "$A9_KC_PATH" && -f "$A9_OUT_DIR/DeviceTree.${A9_BOARD_MAP}.im4p" && -f "$BUILD_DIR/bin/hw_init_probe.bin" ]] || {
+    echo "[ERROR] Build outputs missing (need $HYBRID_DIR/Firmware/all_flash, $A9_KC_PATH, DeviceTree.${A9_BOARD_MAP}.im4p, bin/hw_init_probe.bin). Run './yigitzra1n.sh prepare --target $RESOLVED_TARGET' first." >&2
     exit 1
   }
   ensure_patched_engine
@@ -1912,16 +1967,16 @@ cmd_boot() {
   fi
   if [[ -z "$sep_im4p" || ! -f "$sep_im4p" ]]; then
     if [[ "${YIGITZRA1N_DEVICE_SOC:-}" == "samsung_0x8000" ]]; then
-      if [[ -f "$BUILD_DIR/hybrid_ipsw/Firmware/all_flash/sep-firmware.n71.RELEASE.im4p" ]]; then
-        sep_im4p="$BUILD_DIR/hybrid_ipsw/Firmware/all_flash/sep-firmware.n71.RELEASE.im4p"
-      elif [[ -f "$BUILD_DIR/hybrid_ipsw/Firmware/all_flash/sep-firmware.n71m.RELEASE.im4p" ]]; then
-        sep_im4p="$BUILD_DIR/hybrid_ipsw/Firmware/all_flash/sep-firmware.n71m.RELEASE.im4p"
+      if [[ -f "$HYBRID_DIR/Firmware/all_flash/sep-firmware.${A9_MODEL_LOW}.RELEASE.im4p" ]]; then
+        sep_im4p="$HYBRID_DIR/Firmware/all_flash/sep-firmware.${A9_MODEL_LOW}.RELEASE.im4p"
+      elif [[ -f "$HYBRID_DIR/Firmware/all_flash/sep-firmware.${A9_MODEL_B_LOW}.RELEASE.im4p" ]]; then
+        sep_im4p="$HYBRID_DIR/Firmware/all_flash/sep-firmware.${A9_MODEL_B_LOW}.RELEASE.im4p"
       fi
     else
-      if [[ -f "$BUILD_DIR/hybrid_ipsw/Firmware/all_flash/sep-firmware.n71m.RELEASE.im4p" ]]; then
-        sep_im4p="$BUILD_DIR/hybrid_ipsw/Firmware/all_flash/sep-firmware.n71m.RELEASE.im4p"
-      elif [[ -f "$BUILD_DIR/hybrid_ipsw/Firmware/all_flash/sep-firmware.n71.RELEASE.im4p" ]]; then
-        sep_im4p="$BUILD_DIR/hybrid_ipsw/Firmware/all_flash/sep-firmware.n71.RELEASE.im4p"
+      if [[ -f "$HYBRID_DIR/Firmware/all_flash/sep-firmware.${A9_MODEL_B_LOW}.RELEASE.im4p" ]]; then
+        sep_im4p="$HYBRID_DIR/Firmware/all_flash/sep-firmware.${A9_MODEL_B_LOW}.RELEASE.im4p"
+      elif [[ -f "$HYBRID_DIR/Firmware/all_flash/sep-firmware.${A9_MODEL_LOW}.RELEASE.im4p" ]]; then
+        sep_im4p="$HYBRID_DIR/Firmware/all_flash/sep-firmware.${A9_MODEL_LOW}.RELEASE.im4p"
       fi
     fi
   fi
@@ -1997,7 +2052,7 @@ cmd_boot() {
     fi
   fi
 
-  local py_boot_args=(--boot-args "$boot_args_str")
+  local py_boot_args=(--boot-args "$boot_args_str" --ipsw-dir "$HYBRID_DIR")
   [[ -n "$dev_ecid" ]] && py_boot_args+=(--ecid "$dev_ecid")
   if [[ "$used_ibec_sep" -eq 1 ]]; then
     echo "[*] Stage 1+2: Uploading iBSS/iBEC + PongoOS + SEP + full KPF + bootux..."
@@ -2054,7 +2109,7 @@ ensure_ramdisk_boot_block() {
     return 0
   fi
 
-  local src_ipsw="$BUILD_DIR/ssh_ramdisk_ipsw"
+  local src_ipsw="$SSH_RD_IPSW_DIR"
   [[ -d "$HYBRID_DIR" ]] && src_ipsw="$HYBRID_DIR"
   echo "[!] No device boot block found in $ENGINE_DIR/block — capturing a fresh SHC block from DFU first..."
   ensure_local_server
@@ -2090,18 +2145,18 @@ cmd_ssh_ramdisk() {
   check_macos_host
   check_cli_tools
   ensure_python_venv
-  [[ -d "$BUILD_DIR/ssh_ramdisk_ipsw" && -f "$BUILD_DIR/bin/hw_init_probe.bin" ]] || {
-    echo "[ERROR] SSH RamDisk outputs missing. Run './yigitzra1n.sh prepare' first." >&2
+  [[ -d "$SSH_RD_IPSW_DIR" && -f "$BUILD_DIR/bin/hw_init_probe.bin" ]] || {
+    echo "[ERROR] SSH RamDisk outputs missing ($SSH_RD_IPSW_DIR). Run './yigitzra1n.sh prepare --target $RESOLVED_TARGET' first." >&2
     exit 1
   }
   ensure_patched_engine
   ensure_n71ap_devicetree
   prompt_dfu "Maintenance SSH RamDisk Boot (DFU Mode)"
   ensure_ramdisk_boot_block "Maintenance SSH RamDisk"
-  local py_args=(--ssh-ramdisk)
+  local py_args=(--ssh-ramdisk --ipsw-dir "$SSH_RD_IPSW_DIR")
   [[ -n "$BLOCK_PATH" ]] && py_args+=(--block "$BLOCK_PATH")
   [[ "$FORCE" -eq 1 || "${YIGITZRA1N_S8000_CONFIRMED:-0}" == "1" ]] && py_args+=(--force)
-  telemetry_run_py "pongo_boot.py" ${py_args[@]+"${py_args[@]}"}
+  YIGITZRA1N_IPSW_DIR="$IPSW_DIR" telemetry_run_py "pongo_boot.py" ${py_args[@]+"${py_args[@]}"}
 
   echo ""
   echo "[*] Starting USB port forward (iproxy 2222 -> 22)..."
@@ -2116,8 +2171,8 @@ cmd_fetch_preboot() {
   check_macos_host
   check_cli_tools
   ensure_python_venv
-  [[ -d "$BUILD_DIR/ssh_ramdisk_ipsw" && -f "$BUILD_DIR/bin/hw_init_probe.bin" ]] || {
-    echo "[ERROR] SSH RamDisk outputs missing. Run './yigitzra1n.sh prepare' first." >&2
+  [[ -d "$SSH_RD_IPSW_DIR" && -f "$BUILD_DIR/bin/hw_init_probe.bin" ]] || {
+    echo "[ERROR] SSH RamDisk outputs missing ($SSH_RD_IPSW_DIR). Run './yigitzra1n.sh prepare --target $RESOLVED_TARGET' first." >&2
     exit 1
   }
   ensure_patched_engine
@@ -2173,11 +2228,11 @@ cmd_fetch_preboot() {
     prompt_dfu "Fetch Preboot UUID — Maintenance SSH RamDisk (DFU Mode)"
     ensure_ramdisk_boot_block "Fetch Preboot UUID — Maintenance SSH RamDisk"
     dev_ecid="${YIGITZRA1N_DEVICE_ECID_DEC:-}"
-    local py_args=(--ssh-ramdisk)
+    local py_args=(--ssh-ramdisk --ipsw-dir "$SSH_RD_IPSW_DIR")
     [[ -n "$BLOCK_PATH" ]] && py_args+=(--block "$BLOCK_PATH")
     [[ -n "$dev_ecid" ]] && py_args+=(--ecid "$dev_ecid")
     [[ "$FORCE" -eq 1 || "${YIGITZRA1N_S8000_CONFIRMED:-0}" == "1" ]] && py_args+=(--force)
-    telemetry_run_py "pongo_boot.py" ${py_args[@]+"${py_args[@]}"}
+    YIGITZRA1N_IPSW_DIR="$IPSW_DIR" telemetry_run_py "pongo_boot.py" ${py_args[@]+"${py_args[@]}"}
 
     echo ""
     echo "[*] Waiting for Maintenance SSH RamDisk on 127.0.0.1:${ssh_port} (up to 130s)..."
@@ -2284,8 +2339,8 @@ cmd_uninstall() {
   check_macos_host
   check_cli_tools
   ensure_python_venv
-  [[ -d "$BUILD_DIR/ssh_ramdisk_ipsw" && -f "$BUILD_DIR/bin/hw_init_probe.bin" ]] || {
-    echo "[ERROR] SSH RamDisk outputs missing. Run './yigitzra1n.sh prepare' first." >&2
+  [[ -d "$SSH_RD_IPSW_DIR" && -f "$BUILD_DIR/bin/hw_init_probe.bin" ]] || {
+    echo "[ERROR] SSH RamDisk outputs missing ($SSH_RD_IPSW_DIR). Run './yigitzra1n.sh prepare --target $RESOLVED_TARGET' first." >&2
     exit 1
   }
   ensure_patched_engine
@@ -2334,10 +2389,10 @@ cmd_uninstall() {
 
   prompt_dfu "Uninstall / Reset APFS — Maintenance SSH RamDisk (DFU Mode)"
   ensure_ramdisk_boot_block "Uninstall / Reset APFS — Maintenance SSH RamDisk"
-  local py_args=(--ssh-ramdisk)
+  local py_args=(--ssh-ramdisk --ipsw-dir "$SSH_RD_IPSW_DIR")
   [[ -n "$BLOCK_PATH" ]] && py_args+=(--block "$BLOCK_PATH")
   [[ "$FORCE" -eq 1 || "${YIGITZRA1N_S8000_CONFIRMED:-0}" == "1" ]] && py_args+=(--force)
-  telemetry_run_py "pongo_boot.py" ${py_args[@]+"${py_args[@]}"}
+  YIGITZRA1N_IPSW_DIR="$IPSW_DIR" telemetry_run_py "pongo_boot.py" ${py_args[@]+"${py_args[@]}"}
 
   local iproxy_pid=""
   local ssh_port="$DEVICE_PORT"
@@ -2505,13 +2560,17 @@ cmd_clean() {
     echo "[ERROR] Refusing to clean unsafe BUILD_DIR: '${BUILD_DIR:-<empty>}'" >&2
     return 1
   fi
-  if [[ "$TARGET_ID" == "d101_ios18" ]]; then
-    echo "[*] Removing experimental iPhone 7 (D101AP) artifacts under $BUILD_DIR/d111_ios18 (keeping shared deps, iPhone 7 Plus overlay, saved boot bundles, and iPhone 6s build)..."
-    rm -f "$BUILD_DIR/d111_ios18/ygr_overlay_d101.tar" \
-          "$BUILD_DIR/d111_ios18/deps/built/llb_d10.bin" \
-          "$BUILD_DIR/d111_ios18/deps/built/DeviceTree_d101ap_18.bin"
-    rm -rf "$BUILD_DIR/d111_ios18/deps/15files_d101"
-    echo "[+] Clean complete (iPhone 7 Experimental)."
+  if [[ "$TARGET_ID" == "d101_ios18" || "$TARGET_ID" == "d10_ios18" || "$TARGET_ID" == "d11_ios18" ]]; then
+    echo "[*] Removing ${TARGET_ID} artifacts under $BUILD_DIR/d111_ios18 (keeping shared deps, saved boot bundles, and iPhone 6s build)..."
+    if [[ "$TARGET_ID" == "d101_ios18" ]]; then
+      rm -f "$BUILD_DIR/d111_ios18/ygr_overlay_d101.tar" "$BUILD_DIR/d111_ios18/deps/built/llb_d10.bin" "$BUILD_DIR/d111_ios18/deps/built/DeviceTree_d101ap_18.bin"
+      rm -rf "$BUILD_DIR/d111_ios18/deps/15files_d101"
+    elif [[ "$TARGET_ID" == "d10_ios18" ]]; then
+      rm -f "$BUILD_DIR/d111_ios18/ygr_overlay_d10.tar" "$BUILD_DIR/d111_ios18/deps/built/DeviceTree_d10ap_18.bin" "$BUILD_DIR/d111_ios18/deps/built/kernelcache_d11_qc_18.7.12.im4p" "$BUILD_DIR/d111_ios18/deps/built/kernelcache_d11_qc_18.7.12.bin"
+    else
+      rm -f "$BUILD_DIR/d111_ios18/ygr_overlay_d11.tar" "$BUILD_DIR/d111_ios18/deps/built/DeviceTree_d11ap_18.bin" "$BUILD_DIR/d111_ios18/deps/built/kernelcache_d11_qc_18.7.12.im4p" "$BUILD_DIR/d111_ios18/deps/built/kernelcache_d11_qc_18.7.12.bin"
+    fi
+    echo "[+] Clean complete (${TARGET_ID})."
     return 0
   fi
 
@@ -2730,6 +2789,42 @@ ensure_local_photosposterfix() {
   fi
 }
 
+ensure_local_posterfix() {
+  local out_dylib="$BUILD_DIR/bin/libn71m_posterfix.dylib"
+  local src_m="$ROOT_DIR/src/libn71m_posterfix.m"
+  if [[ -f "$out_dylib" && ! "$src_m" -nt "$out_dylib" ]]; then
+    return 0
+  fi
+  mkdir -p "$BUILD_DIR/bin"
+  local ios_sdk=""
+  ios_sdk="$(python3 "$ROOT_DIR/scripts/prepare_ios_sdk.py" "$ROOT_DIR" 2>/dev/null || true)"
+  if [[ -z "$ios_sdk" ]]; then
+    return 0
+  fi
+  echo ">>> Building libn71m_posterfix.dylib..."
+  if [[ "$HOST_OS" == "Darwin" ]]; then
+    if clang -isysroot "$ios_sdk" -target arm64-apple-ios15.0 -O2 -Wall -Wextra \
+         -dynamiclib -fobjc-arc -framework Foundation -framework CoreGraphics -Wl,-no_warn_inits \
+         -install_name /usr/lib/libn71m_posterfix.dylib \
+         "$src_m" -o "$out_dylib" 2>/dev/null || \
+       clang -isysroot "$ios_sdk" -target arm64-apple-ios15.0 -O2 -Wall -Wextra \
+         -dynamiclib -fobjc-arc -framework Foundation -framework CoreGraphics -Wl,-no_warn_inits -Wl,-ld_classic \
+         -install_name /usr/lib/libn71m_posterfix.dylib \
+         "$src_m" -o "$out_dylib"; then
+      codesign -f -s - --pagesize 4096 "$out_dylib" >/dev/null 2>&1 || true
+    fi
+  else
+    if clang -isysroot "$ios_sdk" -target arm64-apple-ios15.0 -fuse-ld=lld -O2 -Wall -Wextra \
+         -dynamiclib -fobjc-arc -framework Foundation -framework CoreGraphics -Wl,-no_warn_inits \
+         -install_name /usr/lib/libn71m_posterfix.dylib \
+         "$src_m" -o "$out_dylib"; then
+      local ldid_bin=""
+      ldid_bin="$(command -v ldid 2>/dev/null || printf '%s' "$ROOT_DIR/tools/host_bin/linux-x86_64/ldid")"
+      "$ldid_bin" -Cadhoc -Ilibn71m_posterfix.dylib -S -Hsha256 "$out_dylib" >/dev/null 2>&1 || true
+    fi
+  fi
+}
+
 ensure_local_sn2400_charger() {
   local out_bin="$BUILD_DIR/bin/sn2400_charger_daemon"
   local src_c="$ROOT_DIR/src/sn2400_charger_daemon.c"
@@ -2880,10 +2975,19 @@ cmd_patch() {
 
   if [[ "$RESTORE_PMU" -eq 0 ]]; then
     local need_build=0
+    local pm_chk_args=(
+      --root-dir "$ROOT_DIR"
+      --target-model "$A9_MODEL"
+      --kc-im4p "$A9_KC_PATH"
+      --dt-n71map "$BUILD_DIR/DeviceTree.n71map.im4p"
+      --dt-n71ap "$BUILD_DIR/DeviceTree.n71ap.im4p"
+      --dt-n66map "$BUILD_DIR/n66_ios16/DeviceTree.n66map.im4p"
+      --dt-n66ap "$BUILD_DIR/n66_ios16/DeviceTree.n66ap.im4p"
+    )
     if [[ "$REBUILD_PMU" -eq 1 || "$FORCE" -eq 1 ]]; then
       need_build=1
-    elif ! "$VENV_PY" "$ROOT_DIR/scripts/patch_pmu.py" --root-dir "$ROOT_DIR" --check-local; then
-      if "$VENV_PY" "$ROOT_DIR/scripts/patch_pmu.py" --root-dir "$ROOT_DIR" --host "$DEVICE_HOST" --port "$p_port" --check-device-needs-kernel; then
+    elif ! "$VENV_PY" "$ROOT_DIR/scripts/patch_pmu.py" "${pm_chk_args[@]}" --check-local; then
+      if "$VENV_PY" "$ROOT_DIR/scripts/patch_pmu.py" "${pm_chk_args[@]}" --host "$DEVICE_HOST" --port "$p_port" --check-device-needs-kernel; then
         need_build=0
       else
         need_build=1
@@ -2891,69 +2995,85 @@ cmd_patch() {
     fi
 
     if [[ "$need_build" -eq 1 ]]; then
-      echo ">>> Building AppleD2255PMU + Site5 kernelcache & DeviceTree (TSMC + Samsung)..."
+      echo ">>> Building AppleD2255PMU + Site5 kernelcache & DeviceTree (${A9_LABEL}: TSMC + Samsung)..."
+      mkdir -p "$A9_OUT_DIR"
       local ipsw_1588="" ipsw_ipad5=""
-      ipsw_1588="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_6S_1588_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
+      ipsw_1588="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$A9_IPSW_1588_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
       ipsw_ipad5="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_IPAD5_16716_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
       if [[ -z "$ipsw_1588" || -z "$ipsw_ipad5" ]]; then
-        local fetch_args=(--ipsw-dir "$IPSW_DIR")
+        local fetch_args=(--ipsw-dir "$IPSW_DIR" --target "$RESOLVED_TARGET")
         [[ "$SKIP_DOWNLOAD" -eq 1 ]] && fetch_args+=(--skip-download)
         bash "$ROOT_DIR/scripts/01_fetch_assets.sh" "${fetch_args[@]}"
-        ipsw_1588="$(find_ipsw "$IPSW_6S_1588_GLOB")"
+        ipsw_1588="$(find_ipsw "$A9_IPSW_1588_GLOB")"
         ipsw_ipad5="$(find_ipsw "$IPSW_IPAD5_16716_GLOB")"
       fi
 
       local kpf_args=(
         --ipsw-1588 "$ipsw_1588"
         --ipsw-ipad5 "$ipsw_ipad5"
-        --out "$BUILD_DIR/kernelcache.release.n71.im4p"
+        --board "$A9_MODEL_LOW"
+        --model "$A9_MODEL"
+        --out "$A9_KC_PATH"
       )
       [[ "$SKIP_SSV" -eq 1 ]] && kpf_args+=(--skip-ssv)
       telemetry_run_py "03_build_kernel.py" "${kpf_args[@]}"
-      printf 'n71_v7_s2r_display_sn2400\n' > "$BUILD_DIR/.kernel_rev"
+      printf '%s\n' "$A9_KC_WANT_REV" > "$A9_KC_REV_FILE"
 
       telemetry_run_py "04_build_dtree.py" \
         --ipsw-1588 "$ipsw_1588" \
         --ipsw-ipad5 "$ipsw_ipad5" \
-        --board n71map \
-        --out "$BUILD_DIR/DeviceTree.n71map.im4p" \
-        --out-ramdisk "$BUILD_DIR/DeviceTree.n71map_ramdisk.im4p"
+        --board "$A9_BOARD_MAP" \
+        --out "$A9_OUT_DIR/DeviceTree.${A9_BOARD_MAP}.im4p" \
+        --out-ramdisk "$A9_OUT_DIR/DeviceTree.${A9_BOARD_MAP}_ramdisk.im4p"
 
       telemetry_run_py "04_build_dtree.py" \
         --ipsw-1588 "$ipsw_1588" \
         --ipsw-ipad5 "$ipsw_ipad5" \
-        --board n71ap \
-        --out "$BUILD_DIR/DeviceTree.n71ap.im4p" \
-        --out-ramdisk "$BUILD_DIR/DeviceTree.n71ap_ramdisk.im4p"
-      printf 'n71_j71_v5_s2r_display_sn2400_usbchg\n' > "$BUILD_DIR/.n71ap_dt_rev"
+        --board "$A9_BOARD_AP" \
+        --out "$A9_OUT_DIR/DeviceTree.${A9_BOARD_AP}.im4p" \
+        --out-ramdisk "$A9_OUT_DIR/DeviceTree.${A9_BOARD_AP}_ramdisk.im4p"
+      printf '%s\n' "$A9_DT_WANT_REV" > "$A9_DT_REV_FILE"
 
-      if [[ -d "$BUILD_DIR/hybrid_ipsw" ]]; then
-        cp -f "$BUILD_DIR/kernelcache.release.n71.im4p" "$BUILD_DIR/hybrid_ipsw/kernelcache.release.n71"
-        cp -f "$BUILD_DIR/kernelcache.release.n71.im4p" "$BUILD_DIR/hybrid_ipsw/kernelcache.release.ipad6f"
-        cp -f "$BUILD_DIR/DeviceTree.n71map.im4p" "$BUILD_DIR/hybrid_ipsw/Firmware/all_flash/DeviceTree.n71map.im4p"
-        cp -f "$BUILD_DIR/DeviceTree.n71ap.im4p" "$BUILD_DIR/hybrid_ipsw/Firmware/all_flash/DeviceTree.n71ap.im4p"
+      if [[ -d "$HYBRID_DIR" ]]; then
+        cp -f "$A9_KC_PATH" "$HYBRID_DIR/$A9_KC_NAME"
+        cp -f "$A9_KC_PATH" "$HYBRID_DIR/kernelcache.release.ipad6f"
+        cp -f "$A9_OUT_DIR/DeviceTree.${A9_BOARD_MAP}.im4p" "$HYBRID_DIR/Firmware/all_flash/DeviceTree.${A9_BOARD_MAP}.im4p"
+        cp -f "$A9_OUT_DIR/DeviceTree.${A9_BOARD_AP}.im4p" "$HYBRID_DIR/Firmware/all_flash/DeviceTree.${A9_BOARD_AP}.im4p"
       fi
-      if [[ -d "$BUILD_DIR/ssh_ramdisk_ipsw" ]]; then
-        cp -f "$BUILD_DIR/kernelcache.release.n71.im4p" "$BUILD_DIR/ssh_ramdisk_ipsw/kernelcache.release.n71"
-        cp -f "$BUILD_DIR/DeviceTree.n71map.im4p" "$BUILD_DIR/ssh_ramdisk_ipsw/Firmware/all_flash/DeviceTree.n71map.im4p"
-        cp -f "$BUILD_DIR/DeviceTree.n71ap.im4p" "$BUILD_DIR/ssh_ramdisk_ipsw/Firmware/all_flash/DeviceTree.n71ap.im4p"
+      if [[ -d "$SSH_RD_IPSW_DIR" ]]; then
+        cp -f "$A9_KC_PATH" "$SSH_RD_IPSW_DIR/$A9_KC_NAME"
+        cp -f "$A9_OUT_DIR/DeviceTree.${A9_BOARD_MAP}.im4p" "$SSH_RD_IPSW_DIR/Firmware/all_flash/DeviceTree.${A9_BOARD_MAP}.im4p"
+        cp -f "$A9_OUT_DIR/DeviceTree.${A9_BOARD_AP}.im4p" "$SSH_RD_IPSW_DIR/Firmware/all_flash/DeviceTree.${A9_BOARD_AP}.im4p"
       fi
     fi
 
     ensure_local_sshd_launcher
     ensure_local_photosposterfix
+    ensure_local_posterfix
     ensure_local_notesfix
     ensure_local_bbvoice
     ensure_local_vpfix
     ensure_local_sn2400_charger
   fi
 
-  local pm_args=(--root-dir "$ROOT_DIR" --ipsw-dir "$IPSW_DIR" --host "$DEVICE_HOST" --port "$p_port")
+  local pm_args=(
+    --root-dir "$ROOT_DIR"
+    --target-model "$A9_MODEL"
+    --kc-im4p "$A9_KC_PATH"
+    --dt-n71map "$BUILD_DIR/DeviceTree.n71map.im4p"
+    --dt-n71ap "$BUILD_DIR/DeviceTree.n71ap.im4p"
+    --dt-n66map "$BUILD_DIR/n66_ios16/DeviceTree.n66map.im4p"
+    --dt-n66ap "$BUILD_DIR/n66_ios16/DeviceTree.n66ap.im4p"
+    --ipsw-dir "$IPSW_DIR"
+    --host "$DEVICE_HOST"
+    --port "$p_port"
+  )
   [[ "$RESTORE_PMU" -eq 1 ]] && pm_args+=(--restore)
   [[ "$REBUILD_PMU" -eq 1 || "$FORCE" -eq 1 ]] && pm_args+=(--force)
   [[ "$SKIP_DOWNLOAD" -eq 1 ]] && pm_args+=(--skip-download)
   [[ -x "$BUILD_DIR/bin/ios16_sshd_launcher" ]] && pm_args+=(--launcher "$BUILD_DIR/bin/ios16_sshd_launcher")
   [[ -f "$BUILD_DIR/bin/libn71m_photosposterfix.dylib" ]] && pm_args+=(--photos-dylib "$BUILD_DIR/bin/libn71m_photosposterfix.dylib")
+  [[ -f "$BUILD_DIR/bin/libn71m_posterfix.dylib" ]] && pm_args+=(--poster-dylib "$BUILD_DIR/bin/libn71m_posterfix.dylib")
   [[ -f "$BUILD_DIR/bin/libn71m_notesfix.dylib" ]] && pm_args+=(--notes-dylib "$BUILD_DIR/bin/libn71m_notesfix.dylib")
   [[ -f "$BUILD_DIR/bin/libn71m_bbvoice.dylib" ]] && pm_args+=(--bbvoice-dylib "$BUILD_DIR/bin/libn71m_bbvoice.dylib")
   [[ -f "$BUILD_DIR/bin/libn71m_vpfix.dylib" ]] && pm_args+=(--vpfix-dylib "$BUILD_DIR/bin/libn71m_vpfix.dylib")
@@ -3001,10 +3121,30 @@ detect_v5_target() {
         echo "d101_ios18"
         return 0
       fi
+      if echo "$q" | grep -qi "BDID: 0x0a"; then
+        echo "d11_ios18"
+        return 0
+      fi
+      if echo "$q" | grep -qi "BDID: 0x08"; then
+        echo "d10_ios18"
+        return 0
+      fi
       echo "unsupported_a10"
       return 0
     fi
     if echo "$q" | grep -qiE "CPID: 0x800[03]"; then
+      if echo "$q" | grep -qiE "BDID: 0x0*6([[:space:]]|$)"; then
+        echo "n66_ios16"
+        return 0
+      fi
+      if echo "$q" | grep -qiE "BDID: 0x0*4([[:space:]]|$)"; then
+        echo "n71_ios16"
+        return 0
+      fi
+      if echo "$q" | grep -qiE "BDID: 0x0*2([[:space:]]|$)"; then
+        echo "unsupported:a9_bdid_0x02"
+        return 0
+      fi
       echo "n71_ios16"
       return 0
     fi
@@ -3039,11 +3179,26 @@ for extra in (["-s"], []):
     elif [[ "$prod" == "iPhone9,3" ]]; then
       echo "d101_ios18"
       return 0
+    elif [[ "$prod" == "iPhone9,2" ]]; then
+      echo "d11_ios18"
+      return 0
+    elif [[ "$prod" == "iPhone9,1" ]]; then
+      echo "d10_ios18"
+      return 0
+    elif [[ "$prod" == "iPhone8,2" ]]; then
+      echo "n66_ios16"
+      return 0
     elif [[ "$prod" == "iPhone8,1" ]]; then
       echo "n71_ios16"
       return 0
     elif [[ -n "$prod" ]]; then
       echo "unsupported:$prod"
+      return 0
+    fi
+  fi
+  if [[ -f "$ROOT_DIR/build/n66_ios16/hybrid_ipsw/098-68819-067.dmg" || -f "$ROOT_DIR/build/n66_ios16/kernelcache.release.n66.im4p" ]]; then
+    if [[ ! -f "$ROOT_DIR/build/hybrid_ipsw/098-68805-067.dmg" && ! -f "$ROOT_DIR/build/kernelcache.release.n71.im4p" ]]; then
+      echo "n66_ios16"
       return 0
     fi
   fi
@@ -3055,6 +3210,14 @@ for extra in (["-s"], []):
     echo "d101_ios18"
     return 0
   fi
+  if [[ -f "$ROOT_DIR/build/d111_ios18/ygr_overlay_d11.tar" && ! -f "$ROOT_DIR/build/hybrid_ipsw/098-68805-067.dmg" && ! -f "$ROOT_DIR/build/kernelcache.release.n71.im4p" ]]; then
+    echo "d11_ios18"
+    return 0
+  fi
+  if [[ -f "$ROOT_DIR/build/d111_ios18/ygr_overlay_d10.tar" && ! -f "$ROOT_DIR/build/hybrid_ipsw/098-68805-067.dmg" && ! -f "$ROOT_DIR/build/kernelcache.release.n71.im4p" ]]; then
+    echo "d10_ios18"
+    return 0
+  fi
   if [[ -d "$ROOT_DIR/build/d111_ios18/deps" && ! -f "$ROOT_DIR/build/hybrid_ipsw/098-68805-067.dmg" && ! -f "$ROOT_DIR/build/kernelcache.release.n71.im4p" ]]; then
     local _pb_b=""
     for _pb_f in "$ROOT_DIR"/build/d111_ios18/boot/*/.board; do
@@ -3062,6 +3225,10 @@ for extra in (["-s"], []):
     done
     if [[ "$_pb_b" == "d101ap" ]]; then
       echo "d101_ios18"
+    elif [[ "$_pb_b" == "d11ap" ]]; then
+      echo "d11_ios18"
+    elif [[ "$_pb_b" == "d10ap" ]]; then
+      echo "d10_ios18"
     else
       echo "d111_ios18"
     fi
@@ -3072,16 +3239,72 @@ for extra in (["-s"], []):
 
 RESOLVED_TARGET="$(detect_v5_target)"
 if [[ "$RESOLVED_TARGET" == unsupported* ]]; then
-  echo "[!] Connected device ($RESOLVED_TARGET) is not supported by yigitzra1n v5 (supported: iPhone 6s N71/N71m, iPhone 7 Plus D111, iPhone 7 D101 experimental)." >&2
+  echo "[!] Connected device ($RESOLVED_TARGET) is not supported by yigitzra1n v6 (supported: iPhone 6s N71/N71m, iPhone 6s Plus N66/N66m, iPhone 7 Plus D111/D11, iPhone 7 D101/D10)." >&2
   exit 1
 fi
-if [[ "$RESOLVED_TARGET" == "d111_ios18" || "$RESOLVED_TARGET" == "d101_ios18" ]]; then
+if [[ "$RESOLVED_TARGET" == "n66_ios16" ]]; then
+  export YIGITZRA1N_TARGET_MODEL="n66"
+  A9_MODEL="n66"
+  A9_MODEL_LOW="n66"
+  A9_MODEL_B_LOW="n66m"
+  A9_LABEL="iPhone 6s Plus"
+  A9_BOARDS_LABEL="N66AP / N66mAP"
+  A9_BOARD_AP="n66ap"
+  A9_BOARD_MAP="n66map"
+  A9_IPSW_1588_GLOB="$IPSW_6SP_1588_GLOB"
+  A9_IPSW_IP8_GLOB="$IPSW_IP8P_16716_GLOB"
+  A9_OS_DMG="098-68819-067.dmg"
+  A9_OUT_DIR="$BUILD_DIR/n66_ios16"
+  HYBRID_DIR="$A9_OUT_DIR/hybrid_ipsw"
+  SSH_RD_IPSW_DIR="$A9_OUT_DIR/ssh_ramdisk_ipsw"
+  INSTALL_STATE_FILE="$A9_OUT_DIR/.install_state"
+  A9_KC_NAME="kernelcache.release.n66"
+  A9_KC_PATH="$A9_OUT_DIR/kernelcache.release.n66.im4p"
+  A9_KC_REV_FILE="$A9_OUT_DIR/.kernel_rev"
+  A9_KC_WANT_REV="n66_v8_m64_s2r_display_sn2400"
+  A9_DT_REV_FILE="$A9_OUT_DIR/.n66ap_dt_rev"
+  A9_DT_WANT_REV="n66_j71_v5_s2r_display_sn2400_usbchg"
+  A9_IBOOT_SAMSUNG_KEY="f0b707909d366d044c07a350803a6b6b7a625eb74d16a59f3ff4229cf65d82bcdbb712ad3963548dbd6583abded281e8"
+  export TELEMETRY_META="target=n66_ios16"
+else
+  export YIGITZRA1N_TARGET_MODEL="n71"
+  A9_MODEL="n71"
+  A9_MODEL_LOW="n71"
+  A9_MODEL_B_LOW="n71m"
+  A9_LABEL="iPhone 6s"
+  A9_BOARDS_LABEL="N71AP / N71mAP"
+  A9_BOARD_AP="n71ap"
+  A9_BOARD_MAP="n71map"
+  A9_IPSW_1588_GLOB="$IPSW_6S_1588_GLOB"
+  A9_IPSW_IP8_GLOB="$IPSW_IP8_16716_GLOB"
+  A9_OS_DMG="098-68805-067.dmg"
+  A9_OUT_DIR="$BUILD_DIR"
+  HYBRID_DIR="$BUILD_DIR/hybrid_ipsw"
+  SSH_RD_IPSW_DIR="$BUILD_DIR/ssh_ramdisk_ipsw"
+  INSTALL_STATE_FILE="$BUILD_DIR/.install_state"
+  A9_KC_NAME="kernelcache.release.n71"
+  A9_KC_PATH="$BUILD_DIR/kernelcache.release.n71.im4p"
+  A9_KC_REV_FILE="$BUILD_DIR/.kernel_rev"
+  A9_KC_WANT_REV="n71_v7_s2r_display_sn2400"
+  A9_DT_REV_FILE="$BUILD_DIR/.n71ap_dt_rev"
+  A9_DT_WANT_REV="n71_j71_v5_s2r_display_sn2400_usbchg"
+  A9_IBOOT_SAMSUNG_KEY="5EC0997070B22C6CE066721686B7DFB3FFD2F42EED5ACF9BEC1AA86BB34BFB88E7AD4A5DFAB554D263049F00779EB22F"
+fi
+if [[ "$RESOLVED_TARGET" == "d111_ios18" || "$RESOLVED_TARGET" == "d101_ios18" || "$RESOLVED_TARGET" == "d11_ios18" || "$RESOLVED_TARGET" == "d10_ios18" ]]; then
   A10_BOARD="d111ap"
   A10_LABEL="iPhone 7 Plus"
   if [[ "$RESOLVED_TARGET" == "d101_ios18" ]]; then
     A10_BOARD="d101ap"
-    A10_LABEL="iPhone 7 (Experimental)"
+    A10_LABEL="iPhone 7 Intel (Experimental)"
     echo "[*] Experimental target: iPhone 7 Intel (D101AP · iPhone9,3)."
+  elif [[ "$RESOLVED_TARGET" == "d11_ios18" ]]; then
+    A10_BOARD="d11ap"
+    A10_LABEL="iPhone 7 Plus Qualcomm (Experimental)"
+    echo "[*] Experimental target (untested on live hardware): iPhone 7 Plus Qualcomm (D11AP · iPhone9,2)."
+  elif [[ "$RESOLVED_TARGET" == "d10_ios18" ]]; then
+    A10_BOARD="d10ap"
+    A10_LABEL="iPhone 7 Qualcomm (Experimental)"
+    echo "[*] Experimental target (untested on live hardware): iPhone 7 Qualcomm (D10AP · iPhone9,1)."
   fi
   export YIGITZRA1N_DEVICE_SOC="t8010"
   export TELEMETRY_META="target=${RESOLVED_TARGET}"

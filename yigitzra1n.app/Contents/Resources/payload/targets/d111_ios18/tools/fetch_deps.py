@@ -283,7 +283,7 @@ def load_manifest(tag: str, entries: dict) -> dict:
 
 def cmd_small(board: str = "d111ap"):
     want_tags = ["ipad7_18.7.12", "ipad7_17.7", "iphone7p_15.8.8", "ipadpro2_17.7", "iphone8_16.6", "ipadpro2_17.7.11"]
-    if board == "d101ap":
+    if board in ("d101ap", "d10ap"):
         want_tags.append("iphone7_15.8.8")
     entries = {tag: parse_zip_cd(URLS[tag]) for tag in want_tags}
     bm18 = load_manifest("ipad7_18.7.12", entries["ipad7_18.7.12"])
@@ -315,11 +315,15 @@ def cmd_small(board: str = "d111ap"):
         ("iphone8_16.6",    manifest_path(bm8, "d201ap", "Erase", "KernelCache") or manifest_path(bm8, "d20ap", "Erase", "KernelCache"), os.path.join(RAW, "kernelcache_iphone8_16.6.im4p")),
         ("ipadpro2_17.7.11", manifest_path(bmipp11, "j121ap", "Erase", "KernelCache") or manifest_path(bmipp11, "j120ap", "Erase", "KernelCache"), os.path.join(RAW, "kernelcache_ipadpro2_17.7.11.im4p")),
     ]
-    if board == "d101ap":
+    if board == "d11ap":
+        jobs.append(
+            ("iphone7p_15.8.8", manifest_path(bm15, "d11ap", "Erase", "DeviceTree"), os.path.join(RAW, "DeviceTree_d11ap_15.8.8.im4p"))
+        )
+    if board in ("d101ap", "d10ap"):
         bm7 = load_manifest("iphone7_15.8.8", entries["iphone7_15.8.8"])
         jobs.extend([
-            ("iphone7_15.8.8", manifest_path(bm7, "d101ap", "Erase", "DeviceTree"), os.path.join(RAW, "DeviceTree_d101ap_15.8.8.im4p")),
-            ("iphone7_15.8.8", manifest_path(bm7, "d101ap", "Erase", "LLB"),        os.path.join(RAW, "LLB.d10.im4p")),
+            ("iphone7_15.8.8", manifest_path(bm7, board, "Erase", "DeviceTree"), os.path.join(RAW, f"DeviceTree_{board}_15.8.8.im4p")),
+            ("iphone7_15.8.8", manifest_path(bm7, board, "Erase", "LLB"),        os.path.join(RAW, "LLB.d10.im4p")),
         ])
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
         futs = [ex.submit(fetch_member, URLS[tag], entries[tag], p, dst) for tag, p, dst in jobs if p]
@@ -369,9 +373,9 @@ def cmd_18images():
         print(f"OK   {outname} ({os.path.getsize(dst)/1048576:.1f} MB, magic={magic})", flush=True)
 
 def cmd_15files(board: str = "d111ap"):
-    is_d101 = (board == "d101ap")
-    tag = "iphone7_15.8.8" if is_d101 else "iphone7p_15.8.8"
-    sub = "15files_d101" if is_d101 else "15files"
+    is_small = board in ("d101ap", "d10ap")
+    tag = "iphone7_15.8.8" if is_small else "iphone7p_15.8.8"
+    sub = "15files_d101" if is_small else "15files"
     out_dir = os.path.join(DEPS_DIR, sub)
     marker = os.path.join(out_dir, ".complete")
     if os.path.exists(marker):
@@ -380,10 +384,10 @@ def cmd_15files(board: str = "d111ap"):
     entries = parse_zip_cd(URLS[tag])
     bm15 = load_manifest(tag, entries)
     p = manifest_path(bm15, board, "Erase", "OS")
+    import tempfile
     dmg = os.path.join(out_dir, "root15.dmg")
-    mnt = os.path.join(out_dir, "mnt")
+    mnt = tempfile.mkdtemp(prefix="ygr_mnt15_")
     files_dir = os.path.join(out_dir, "files")
-    os.makedirs(mnt, exist_ok=True)
     os.makedirs(files_dir, exist_ok=True)
     fetch_member(URLS[tag], entries, p, dmg)
     import re
@@ -413,7 +417,7 @@ def cmd_15files(board: str = "d111ap"):
             print(f"OK   extracted {n_files} files + {n_links} symlinks to deps/15files/files", flush=True)
         finally:
             if os.path.isdir(mnt):
-                os.rmdir(mnt)
+                shutil.rmtree(mnt, ignore_errors=True)
             if os.path.exists(dmg):
                 os.remove(dmg)
         open(marker, "w").write("ok\n")
@@ -455,7 +459,7 @@ def cmd_15files(board: str = "d111ap"):
     finally:
         subprocess.call(["hdiutil", "detach", mnt, "-quiet"])
         if os.path.isdir(mnt):
-            os.rmdir(mnt)
+            shutil.rmtree(mnt, ignore_errors=True)
         if os.path.exists(dmg):
             os.remove(dmg)
     open(marker, "w").write("ok\n")
@@ -464,7 +468,7 @@ if __name__ == "__main__":
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", nargs="?", default="small", choices=["small", "18images", "15files"])
-    ap.add_argument("--board", default="d111ap", choices=["d111ap", "d101ap"])
+    ap.add_argument("--board", default="d111ap", choices=["d111ap", "d101ap", "d11ap", "d10ap"])
     args = ap.parse_args()
     if args.mode == "small":
         cmd_small(args.board)

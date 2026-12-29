@@ -110,7 +110,10 @@ def verify_calls(img, text, profile, tables):
 
 def verify_bindings(b15, m15, syms15, v2s15, b16, m16, syms16, prof, dk, pl16):
     a, b = Image(b15, m15, syms15), Image(b16, m16, syms16)
-    assert hashlib.sha256(b15).hexdigest() == prof["donor_sha256"], "Expected 19H422 n71"
+    allowed_donors = {prof["donor_sha256"]}
+    if prof.get("donor_sha256_n66"):
+        allowed_donors.add(prof["donor_sha256_n66"])
+    assert hashlib.sha256(b15).hexdigest() in allowed_donors, "Expected 19H422 n71 or n66"
     priv = {int(k, 16): int(v, 16) for k, v in prof["bindings"].items()}
     virtual = {int(k, 16): int(v, 16) for k, v in prof["private_virtual_targets"].items()}
     got = {int(k, 16): int(v, 16) for k, v in prof["private_got"].items()}

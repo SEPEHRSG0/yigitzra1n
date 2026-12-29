@@ -974,20 +974,21 @@ def main():
     for bid in EVICT_KEXTS:
         upd_xml = remove_kext_xml_preserving_ids(upd_xml, bid)
 
-    n61_s, n61_e = extract_kext_xml_dict(upd_xml, "com.apple.driver.AppleBasebandN61")
-    n61_chunk = upd_xml[n61_s:n61_e]
-    assert b"<string>baseband</string>" in n61_chunk or b"IDREF=" in n61_chunk
-    m_ion = re.search(rb"(<key>IONameMatch</key>\s*)(<string[^>]*>[^<]*</string>|<string[^>]*/>)", n61_chunk)
-    assert m_ion, "Could not locate IONameMatch in AppleBasebandN61"
-    ion_val_elem = m_ion.group(2)
-    if b'ID="' in ion_val_elem:
-        replacement = (
-            b"<key>_OrigMatch</key>" + ion_val_elem + m_ion.group(1) + b"<string>baseband_disabled</string>"
-        )
-    else:
-        replacement = m_ion.group(1) + b"<string>baseband_disabled</string>"
-    n61_chunk_new = n61_chunk[: m_ion.start()] + replacement + n61_chunk[m_ion.end() :]
-    upd_xml = upd_xml[:n61_s] + n61_chunk_new + upd_xml[n61_e:]
+    if b"com.apple.driver.AppleBasebandN61" in upd_xml:
+        n61_s, n61_e = extract_kext_xml_dict(upd_xml, "com.apple.driver.AppleBasebandN61")
+        n61_chunk = upd_xml[n61_s:n61_e]
+        assert b"<string>baseband</string>" in n61_chunk or b"IDREF=" in n61_chunk
+        m_ion = re.search(rb"(<key>IONameMatch</key>\s*)(<string[^>]*>[^<]*</string>|<string[^>]*/>)", n61_chunk)
+        assert m_ion, "Could not locate IONameMatch in AppleBasebandN61"
+        ion_val_elem = m_ion.group(2)
+        if b'ID="' in ion_val_elem:
+            replacement = (
+                b"<key>_OrigMatch</key>" + ion_val_elem + m_ion.group(1) + b"<string>baseband_disabled</string>"
+            )
+        else:
+            replacement = m_ion.group(1) + b"<string>baseband_disabled</string>"
+        n61_chunk_new = n61_chunk[: m_ion.start()] + replacement + n61_chunk[m_ion.end() :]
+        upd_xml = upd_xml[:n61_s] + n61_chunk_new + upd_xml[n61_e:]
 
     arr_k = upd_xml.find(b"<key>_PrelinkInfoDictionary</key>")
     arr_s = upd_xml.find(b"<array", arr_k)

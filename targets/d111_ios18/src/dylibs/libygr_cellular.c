@@ -264,12 +264,22 @@ static void set_cap_override(void *lib_tc, const char *sym, int val) {
     else *(volatile uint8_t *)slot = (uint8_t)val;
 }
 
+static void zero_if_getter(uint32_t *fn) {
+    uint64_t slot = 0;
+    bool wide = false;
+    if (!probe_once_getter(fn, &slot, &wide)) return;
+    (void)((int (*)(void))fn)();
+    if (wide) *(volatile int *)slot = 0;
+    else *(volatile uint8_t *)slot = 0;
+}
+
 typedef struct {
     const uint8_t *trie;
     const uint8_t *trie_end;
     uintptr_t img_base;
     const char *want_prefix;
     size_t want_len;
+    bool zero_5g;
     char name_buf[256];
 } ygr_trie_ctx_t;
 
@@ -282,12 +292,18 @@ static void walk_trie_node(ygr_trie_ctx_t *ctx, size_t off, size_t depth) {
     if (term_sz > 0 && depth >= ctx->want_len + 2) {
         if (memcmp(ctx->name_buf, ctx->want_prefix, ctx->want_len) == 0 &&
             ctx->name_buf[depth - 2] == 'E' && ctx->name_buf[depth - 1] == 'v') {
+            ctx->name_buf[depth] = '\0';
             const uint8_t *tp = p;
             const uint8_t *tend = p + term_sz;
             uint64_t flags = read_uleb(&tp, tend);
             if ((flags & 0x18u) == 0) {
                 uint64_t sym_off = read_uleb(&tp, tend);
-                invoke_if_getter((uint32_t *)(ctx->img_base + (uintptr_t)sym_off));
+                uint32_t *fn = (uint32_t *)(ctx->img_base + (uintptr_t)sym_off);
+                if (ctx->zero_5g && (strstr(ctx->name_buf, "5G") != NULL || strstr(ctx->name_buf, "NR") != NULL)) {
+                    zero_if_getter(fn);
+                } else {
+                    invoke_if_getter(fn);
+                }
             }
         }
     }
@@ -320,7 +336,7 @@ static void walk_trie_node(ygr_trie_ctx_t *ctx, size_t off, size_t depth) {
     }
 }
 
-static void prime_exported_prefix(const ygr_img_t *tc_img, const char *prefix) {
+static void prime_exported_prefix(const ygr_img_t *tc_img, const char *prefix, bool zero_5g) {
     if (!tc_img->mh) return;
     uint64_t le_vm = 0, le_foff = 0;
     uint32_t exp_off = 0, exp_sz = 0;
@@ -354,6 +370,7 @@ static void prime_exported_prefix(const ygr_img_t *tc_img, const char *prefix) {
     ctx.img_base = (uintptr_t)tc_img->mh;
     ctx.want_prefix = prefix;
     ctx.want_len = strlen(prefix);
+    ctx.zero_5g = zero_5g;
     walk_trie_node(&ctx, 0, 0);
 }
 
@@ -372,7 +389,8 @@ static ygr_sso24_t ygr_hw_cfg_str(void) {
 static int ygr_pdp_count(void) { return 5; }
 
 static int ygr_set_hw_model(const char *hw) {
-    if (hw && (strcmp(hw, "D101AP") == 0 || strcmp(hw, "D111AP") == 0) && g_target_radio) {
+    if (hw && (strcmp(hw, "D101AP") == 0 || strcmp(hw, "D111AP") == 0 ||
+               strcmp(hw, "D10AP") == 0 || strcmp(hw, "D11AP") == 0) && g_target_radio) {
         hw = g_target_radio;
     }
     return g_orig_set_hw(hw);
@@ -628,9 +646,13 @@ static void ygr_cellular_init(void) {
     size_t hwsz = sizeof(hw);
     if (sysctlbyname("hw.model", hw, &hwsz, NULL, 0) != 0) return;
 
+    bool is_qc = false;
     if (strcmp(hw, "D101AP") == 0) g_target_radio = "D201AP";
     else if (strcmp(hw, "D111AP") == 0) g_target_radio = "D211AP";
-    else return;
+    else if (strcmp(hw, "D10AP") == 0 || strcmp(hw, "D11AP") == 0) {
+        g_target_radio = "J208AP";
+        is_qc = true;
+    } else return;
 
     size_t n = strlen(hw);
     if (n > 2 && strcmp(hw + n - 2, "AP") == 0) n -= 2;
@@ -656,29 +678,38 @@ static void ygr_cellular_init(void) {
     (void)get_prod();
 
     uint8_t parsed[16] = {0};
-    if (parse_hw("D79AP", parsed)) {
-        set_hw("D79AP");
+    const char *cap_donor = is_qc ? "D52gAP" : "D79AP";
+    if (parse_hw(cap_donor, parsed)) {
+        set_hw(cap_donor);
         det_radio(parsed);
     }
-    prime_exported_prefix(&tc_img, "__ZN12capabilities2ct");
+    prime_exported_prefix(&tc_img, "__ZN12capabilities2ct", is_qc);
     for (int i = 0; kSingleSimOverrides[i]; i++) {
         set_cap_override(tc, kSingleSimOverrides[i], 0);
     }
-    set_cap_override(tc, "_ZN12capabilities2ct24supportsExtendedLTEBandsEv", 0);
-    set_cap_override(tc, "_ZN12capabilities2ct23supportsECDSASignaturesEv", 0);
-    set_cap_override(tc, "_ZN12capabilities2ct21supportsSHA2SignatureEv", 1);
+    if (is_qc) {
+        set_cap_override(tc, "_ZN12capabilities2ct25supportsDataQMIExtensionsEv", 0);
+    } else {
+        set_cap_override(tc, "_ZN12capabilities2ct24supportsExtendedLTEBandsEv", 0);
+        set_cap_override(tc, "_ZN12capabilities2ct23supportsECDSASignaturesEv", 0);
+        set_cap_override(tc, "_ZN12capabilities2ct21supportsSHA2SignatureEv", 1);
+    }
 
     set_hw(g_target_radio);
     hook_function((uint32_t *)set_hw, (void *)ygr_set_hw_model, (void **)&g_orig_set_hw);
     memset(parsed, 0, sizeof(parsed));
     if (parse_hw(g_target_radio, parsed)) det_radio(parsed);
-    prime_exported_prefix(&tc_img, "__ZN12capabilities5radio");
+    prime_exported_prefix(&tc_img, "__ZN12capabilities5radio", false);
 
-    set_cap_override(tc, "_ZN12capabilities5radio6chipIDEv", 0x65);
-    set_cap_override(tc, "_ZN12capabilities7updater17getProgrammerTypeEv", 2);
+    if (!is_qc) {
+        set_cap_override(tc, "_ZN12capabilities5radio6chipIDEv", 0x65);
+        set_cap_override(tc, "_ZN12capabilities7updater17getProgrammerTypeEv", 2);
+    }
     replace_function((uint32_t *)dlsym(tc, "_ZN12capabilities2ct37compatibleHardwareConfigurationStringEv"), (void *)ygr_hw_cfg_str);
     replace_function((uint32_t *)dlsym(tc, "_ZN12capabilities2ct24supportedPDPContextCountEv"), (void *)ygr_pdp_count);
 
-    _dyld_register_func_for_add_image(on_image_added);
-    hook_commcenter_sites();
+    if (!is_qc) {
+        _dyld_register_func_for_add_image(on_image_added);
+        hook_commcenter_sites();
+    }
 }

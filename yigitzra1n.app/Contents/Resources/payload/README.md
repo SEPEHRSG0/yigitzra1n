@@ -1,48 +1,55 @@
-# yigitzra1n v5.4.14
+# yigitzra1n v6.0.0
 
-**iOS 16.7.16 for iPhone 6s and iOS 18.7.12 for iPhone 7 Plus & iPhone 7 — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
+**iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, and iOS 18.7.12 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
 > **Website, Install Guide & Forum:** [yigitzra1n.com](https://yigitzra1n.com) — for step-by-step guidance, community forum, and more about the project.
 >
-> [English](#whats-new-in-v5414) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v600) · [Türkçe](#türkçe)
 
 <img src="docs/devices.jpg" alt="iPhone 6s running iOS 16.7.16 and iPhone 7 Plus running iOS 18.7.12 with yigitzra1n" width="480" />
 
 Hi, I'm Yiğit Ocak. I built yigitzra1n to install and tethered-boot newer iOS releases on devices Apple dropped after iOS 15:
 - **iPhone 6s (`N71` Samsung & `N71m` TSMC · A9):** iOS **16.7.16** (`20H392`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
-- **iPhone 7 Plus Intel (`D111AP` · `iPhone9,4` · A10):** iOS **18.7.12** (`22H390`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
-- **iPhone 7 Intel (`D101AP` · `iPhone9,3` · A10):** iOS **18.7.12** (`22H390`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
+- **iPhone 6s Plus (`N66` Samsung & `N66m` TSMC · A9):** iOS **16.7.16** (`20H392`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
+- **iPhone 7 Plus Intel (`D111AP` · `iPhone9,4` · A10) & iPhone 7 Intel (`D101AP` · `iPhone9,3` · A10):** iOS **18.7.12** (`22H390`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
+- **iPhone 7 Plus Qualcomm (`D11AP` · `iPhone9,2` · A10) & iPhone 7 Qualcomm (`D10AP` · `iPhone9,1` · A10) *(Experimental)*:** iOS **18.7.12** (`22H390`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
-## What's new in v5.4.14
+## What's new in v6.0.0
 
-- **Fixed iPhone 6s Lock Screen 3D / Collections wallpaper solid-black bug (`posterboard_alpha_fix` v1.0 & `libn71m_posterfix.dylib`):** On iOS 16.7.16, `PaperBoardUI`'s `-[PBUIImageEncoder saveUIImage:error:]` unconditionally called `[BSCGImageFromIOSurfaceBuilder setOpaque:YES]` when encoding 8-bit `BGRA` `IOSurface` snapshots (sRGB displays like iPhone 6s, unlike wide-color P3 `RGhA` devices). That stripped the alpha channel from `floatingLayerOnly` snapshots (`kCGImageAlphaNoneSkipLast`), turning the Lock Screen Switcher ("Collections") card into solid black behind the floating layer and hiding both the background wallpaper and clock. I added `libn71m_posterfix.dylib` (weak-injected into `/Applications/PosterBoard.app/PosterBoard`) to preserve transparency (`setOpaque:NO`) on floating-layer snapshots, cleared stale cached floating `.atx` files, verified alpha restoration live on iPhone 6s, and embedded the fix into new RootFS builds, `yigitzra1n patch`, and on-device OTA updates.
-- **Auto-synced `libyigitzra1n_sb.dylib` with `yigitzra1n.app` updates (iPhone 6s & iPhone 7 / 7 Plus):** Bundled the signed `libyigitzra1n_sb.dylib` directly inside `yigitzra1n-app.zip` and updated `yigitzra1n-helper` to automatically sync `/usr/lib/libyigitzra1n_sb.dylib` during both in-app self-updates and `Apply & Respring`, so enabling **X Gestures** or SpringBoard tweaks works immediately after updating the app without needing a separate manual `sb_tweak` OTA install.
-- **Eliminated double SpringBoard restarts after respring & first-boot reapply (`yigitzra1n-helper`):** Replaced Procursus `sbreload` (which caused two consecutive SpringBoard respawns ~9 s apart on iOS 16) with direct single-pass `cfprefsd` + `SpringBoard` restart (`delta = 1` verified in `launchd.log`) and added a `MobileGestalt` readiness guard in `cmd_boot_reapply` to prevent spurious first-boot resprings.
+- **iPhone 6s Plus support (`n66_ios16` · TSMC `N66mAP` & Samsung `N66AP`, iOS 16.7.16):** Added direct support for both TSMC and Samsung iPhone 6s Plus boards — including kernelcache, SN2400 USB wall-charger DeviceTree, 5.5" display/audio/camera/baseband tuning, RootFS, and tethered boot on macOS and Linux.
+- **Experimental Qualcomm iPhone 7 (`d10_ios18` · `D10AP` · `iPhone9,1`) & iPhone 7 Plus (`d11_ios18` · `D11AP` · `iPhone9,2`) support (iOS 18.7.12):** Built a clean-room live-IPSW dynamic baseband kext relinker (`relink_qc_baseband_a10.py`, no precomputed JSON) along with Qualcomm cellular, sensor, camera, and `Mav16 -> Mav17` overlay integration. Marked **Experimental** because I have not yet tested it on physical Qualcomm hardware.
+- **Redesigned Desktop App & dedicated background USB monitor (`yigitzra1n.app` / `yigitzra1n-gui`):** Rebuilt the Main screen with borderless circular action icons, borderless pill buttons, top-bar utility actions (`Doctor`, `Install App`, `SSH RamDisk`, `Update`, `Uninstall`), and partial Support ID preview (first 5 characters visible by default with eye toggle). Moved USB mode detection (Normal / Recovery / DFU / PongoOS) into a dedicated background thread using passive OS USB bus scanning (`ioreg` on macOS, `/sys/bus/usb` on Linux) so the UI stays responsive and never steals USB interfaces during DFU, install, or boot; fixed Manual DFU timer sync bugs.
+- **SSH & Security hardening + in-app Root Password & Wi-Fi SSH controls:** Fresh installs now bind `sshd` to `127.0.0.1` / `::1` (USB tunnel only) by default. Added **SSH & Security** inside `yigitzra1n.app` to toggle Wi-Fi SSH and change the device root password (SHA-512 `$6$`) without affecting existing setups.
+- **Reliability & bug fixes:** Added automatic `libn71m_posterfix.dylib` resolution during `yigitzra1n patch`, automatic stale A10 LLB recovery via fresh TSS signing, automatic A10 image build fallback on `boot`, `/tmp` mount handling in `fetch_deps.py` to avoid macOS `hdiutil` permission failures under `Application Support`, and expanded `OTA_APPLY` caller allowlists for smooth in-app updates.
 
 ## Supported devices
 
 | Device | Model / Board | Target ID | Target iOS | Host OS | SEP & Baseband | Touch ID | Status |
 |---|---|---|---|---|---|---|---|
 | **iPhone 6s** (4.7", A9 · Samsung & TSMC) | `iPhone8,1` · `N71` / `N71m` | `n71_ios16` | iOS 16.7.16 (`20H392`) | macOS 11+ & Linux `x86_64` | Yes | No | Tested |
+| **iPhone 6s Plus** (5.5", A9 · Samsung & TSMC) | `iPhone8,2` · `N66` / `N66m` | `n66_ios16` | iOS 16.7.16 (`20H392`) | macOS 11+ & Linux `x86_64` | Yes | No | Supported |
 | **iPhone 7 Plus** (5.5", A10 Intel) | `iPhone9,4` · `D111AP` | `d111_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Tested |
 | **iPhone 7** (4.7", A10 Intel) | `iPhone9,3` · `D101AP` | `d101_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Tested |
+| **iPhone 7 Plus** (5.5", A10 Qualcomm) | `iPhone9,2` · `D11AP` | `d11_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Experimental |
+| **iPhone 7** (4.7", A10 Qualcomm) | `iPhone9,1` · `D10AP` | `d10_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Experimental |
 
-> Only **Intel** iPhone 7 / 7 Plus models (`iPhone9,3` / `iPhone9,4`, BDID `0x0c` / `0x0e`) are supported. Qualcomm models (`iPhone9,1` / `iPhone9,2`) are not supported.
+> Qualcomm iPhone 7 / 7 Plus targets (`iPhone9,1` / `iPhone9,2`, BDID `0x08` / `0x0a`) are **Experimental** — image, kernel, and overlay builds are verified, but live hardware testing on a physical Qualcomm device is still pending.
 
 ## What works
 
 - **Real Secure Enclave:** Passcode, Keychain, iCloud, App Store, and official Apple activation (plus Touch ID on iPhone 7 / 7 Plus).
 - **Cellular & connectivity:** Voice calls, SMS, 4G/LTE mobile data, Personal Hotspot, Wi-Fi, Bluetooth, and Location Services.
 - **Audio, sensors & power:** Speakers, microphones, Siri/Dictation, Taptic Engine, camera & flash, battery percentage/charging, clean shutdown, and thermal management.
-- **On-device `yigitzra1n.app`:** Dynamic Island & Dynamic Split status bar, Always On Display (iOS 16), live battery/device stats, OTA updates, and built-in chat with me.
+- **On-device `yigitzra1n.app`:** Dynamic Island & Dynamic Split status bar, Always On Display (iOS 16), SSH & Security controls (Wi-Fi SSH toggle & root password), live battery/device stats, OTA updates, and built-in chat with me.
 
 ## What doesn't work
 
 - No untethered boot. Whenever the phone powers off completely, you must tethered-boot it from a computer via DFU.
-- Touch ID does not work on iPhone 6s (`n71_ios16`).
-- Qualcomm iPhone 7 / 7 Plus (`iPhone9,1` / `iPhone9,2`), iPhone 6s Plus, and iPhone SE (1st gen) are not supported.
+- Touch ID does not work on iPhone 6s / 6s Plus (`n71_ios16` / `n66_ios16`).
+- Qualcomm iPhone 7 / 7 Plus (`d10_ios18` / `d11_ios18`) support is experimental and untested on physical hardware.
+- iPhone SE (1st gen) is not supported.
 
 ## Before you start
 
@@ -56,7 +63,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v5.4.14.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v6.0.0.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -75,7 +82,7 @@ cd yigitzra1n
 ./yigitzra1n.sh doctor
 ```
 
-> On first run, `./yigitzra1n.sh` installs a global `yigitzra1n` command so you can run `yigitzra1n boot` from anywhere. Pass `--target n71_ios16`, `--target d111_ios18`, or `--target d101_ios18` to override automatic USB detection.
+> On first run, `./yigitzra1n.sh` installs a global `yigitzra1n` command so you can run `yigitzra1n boot` from anywhere. Pass `--target n71_ios16`, `--target n66_ios16`, `--target d111_ios18`, `--target d101_ios18`, `--target d11_ios18`, or `--target d10_ios18` to override automatic USB detection.
 
 ### 2. Prepare the image
 
@@ -85,8 +92,8 @@ Click **Prepare** in the desktop app, or run:
 ./yigitzra1n.sh prepare
 ```
 
-- **iPhone 6s:** Downloads the 3 stock Apple IPSWs and builds the patched iOS 16.7.16 RootFS, kernel, DeviceTree, and RamDisk.
-- **iPhone 7 Plus / iPhone 7:** Fetches the required Apple firmware files, builds the A10 iOS 18.7.12 kernelcache, SEP, DeviceTree, LLB, dylibs, `yigitzra1n.app`, Procursus/Sileo/ElleKit overlay, and installer ramdisks.
+- **iPhone 6s / 6s Plus:** Downloads the required stock Apple IPSWs and builds the patched iOS 16.7.16 RootFS, kernel, DeviceTree, and RamDisk.
+- **iPhone 7 Plus / iPhone 7 (Intel & Qualcomm):** Fetches the required Apple firmware files, builds the A10 iOS 18.7.12 kernelcache, SEP, DeviceTree, LLB, dylibs, `yigitzra1n.app`, Procursus/Sileo/ElleKit overlay, and installer ramdisks.
 
 ### 3. Install to your iPhone
 
@@ -96,10 +103,10 @@ Make sure your phone is on clean stock **iOS 15.8.8**, connect it via USB-A, and
 ./yigitzra1n.sh install
 ```
 
-- **iPhone 6s (`POWER + HOME`):** Follow the 3 Guided DFU prompts to capture your A9 boot block and install iOS 16.7.16.
+- **iPhone 6s / 6s Plus (`POWER + HOME`):** Follow the 3 Guided DFU prompts to capture your A9 boot block and install iOS 16.7.16.
 - **iPhone 7 Plus / iPhone 7 (`POWER + VOLUME DOWN`):** Follows 2 Guided DFU steps:
   1. **Step 1/2 (Preboot Bootstrap):** Captures the device's 15.8.8 `apticket.der`, signs the A10 boot bundle, and stages Preboot.
-  2. **Step 2/2 (Install & APFS Split):** Streams iOS 18.7.12 + overlay over USB, links Intel baseband/FactoryData, runs the APFS Data+User split, and reboots. (If interrupted after Step 1, re-running `install` resumes directly at Step 2.)
+  2. **Step 2/2 (Install & APFS Split):** Streams iOS 18.7.12 + overlay over USB, links baseband/FactoryData, runs the APFS Data+User split, and reboots. (If interrupted after Step 1, re-running `install` resumes directly at Step 2.)
 
 > If DFU stalls on the Apple logo or stage handoff for more than 5 seconds, unplug the Lightning cable for 1 second and plug it back in.
 
@@ -125,7 +132,7 @@ Whenever the phone powers off completely, enter DFU mode and click **Boot** in t
 - `./yigitzra1n.sh ssh-ramdisk` — Boot the maintenance SSH RamDisk (iPhone 6s).
 - `./yigitzra1n.sh uninstall` — Reset the APFS container so stock iOS 15.8.8 restores without Error 9.
 - `./yigitzra1n.sh message "your message" [--name handle]` — Send a message or bug report (`messages` shows replies).
-- `./yigitzra1n.sh clean [--target n71_ios16|d111_ios18|d101_ios18]` — Clean local `build/` artifacts (keeps downloaded IPSWs and saved boot blocks/bundles).
+- `./yigitzra1n.sh clean [--target n71_ios16|n66_ios16|d111_ios18|d101_ios18|d11_ios18|d10_ios18]` — Clean local `build/` artifacts (keeps downloaded IPSWs and saved boot blocks/bundles).
 
 ## Note & Contact
 
@@ -135,6 +142,12 @@ Use this at your own risk and always back up your data first. Reach me via the i
 - **X (Twitter):** `@springboard_app`
 
 ## Previous releases
+
+### Earlier in v5.4.14
+
+- **Fixed iPhone 6s Lock Screen 3D / Collections wallpaper solid-black bug (`posterboard_alpha_fix` v1.0 & `libn71m_posterfix.dylib`):** Added `libn71m_posterfix.dylib` (weak-injected into `/Applications/PosterBoard.app/PosterBoard`) to preserve transparency (`setOpaque:NO`) on floating-layer snapshots, cleared stale cached floating `.atx` files, and shipped the fix in new RootFS builds, `yigitzra1n patch`, and on-device OTA updates.
+- **Auto-synced `libyigitzra1n_sb.dylib` with `yigitzra1n.app` updates (iPhone 6s & iPhone 7 / 7 Plus):** Bundled `libyigitzra1n_sb.dylib` inside `yigitzra1n-app.zip` so `yigitzra1n-helper` updates `/usr/lib/libyigitzra1n_sb.dylib` automatically during app self-updates and `Apply & Respring`.
+- **Eliminated double SpringBoard restarts after respring & first-boot reapply (`yigitzra1n-helper`):** Switched to single-pass `cfprefsd` + `SpringBoard` restart and added a `MobileGestalt` readiness guard in `cmd_boot_reapply`.
 
 ### Earlier in v5.4.13
 
@@ -239,45 +252,52 @@ Use this at your own risk and always back up your data first. Reach me via the i
 <a id="türkçe"></a>
 # Türkçe
 
-**iPhone 6s için iOS 16.7.16, iPhone 7 Plus ve iPhone 7 için iOS 18.7.12 — Masaüstü Uygulaması + CLI, Gerçek SEP, Baseband, Sileo ve `yigitzra1n.app`.**
+**iPhone 6s ve iPhone 6s Plus için iOS 16.7.16, iPhone 7 ve iPhone 7 Plus için iOS 18.7.12 — Masaüstü Uygulaması + CLI, Gerçek SEP, Baseband, Sileo ve `yigitzra1n.app`.**
 
 > **Web sitesi, Kurulum Rehberi ve Forum:** [yigitzra1n.com](https://yigitzra1n.com) — adım adım kurulum rehberi, topluluk forumu ve proje hakkında daha fazla bilgi için.
 
 Selamlar, ben Yiğit Ocak. Apple'ın iOS 15'ten sonra desteğini kestiği cihazlara güncel iOS sürümlerini kurup tethered şekilde açabilmek için yigitzra1n'i yazdım:
 - **iPhone 6s (`N71` Samsung ve `N71m` TSMC · A9):** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 16.7.16** (`20H392`).
-- **iPhone 7 Plus Intel (`D111AP` · `iPhone9,4` · A10):** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 18.7.12** (`22H390`).
-- **iPhone 7 Intel (`D101AP` · `iPhone9,3` · A10):** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 18.7.12** (`22H390`).
+- **iPhone 6s Plus (`N66` Samsung ve `N66m` TSMC · A9):** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 16.7.16** (`20H392`).
+- **iPhone 7 Plus Intel (`D111AP` · `iPhone9,4` · A10) ve iPhone 7 Intel (`D101AP` · `iPhone9,3` · A10):** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 18.7.12** (`22H390`).
+- **iPhone 7 Plus Qualcomm (`D11AP` · `iPhone9,2` · A10) ve iPhone 7 Qualcomm (`D10AP` · `iPhone9,1` · A10) *(Deneysel)*:** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 18.7.12** (`22H390`).
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
-## v5.4.14 ile neler yeni?
+## v6.0.0 ile neler yeni?
 
-- **iPhone 6s Kilit Ekranı 3D / KOLEKSİYONLAR duvar kağıdı siyah arka plan hatası düzeltildi (`posterboard_alpha_fix` v1.0 ve `libn71m_posterfix.dylib`):** iOS 16.7.16'daki `PaperBoardUI` `-[PBUIImageEncoder saveUIImage:error:]` metodu, sRGB 8-bit `BGRA` `IOSurface` yüzeylerini kaydederken (P3 wide-color `RGhA` cihazlardan farklı olarak) `BSCGImageFromIOSurfaceBuilder` üzerinde koşulsuz `[builder setOpaque:YES]` çağırıp `floatingLayerOnly` snapshot'ının şeffaflık kanalını siliyordu (`kCGImageAlphaNoneSkipLast`); bu yüzden Kilit Ekranı seçicisinde arka plan ve saat tamamen siyah altında kalıyordu. `/Applications/PosterBoard.app/PosterBoard` içine `--weak` enjekte edilen `libn71m_posterfix.dylib` ile floating-layer snapshot'larında `setOpaque:NO` korundu, eski önbellek temizlenip canlı iPhone 6s'te şeffaflığın geri geldiği doğrulandı ve yama yeni RootFS kurulumlarına, `yigitzra1n patch` komutuna ve cihaz içi OTA'ya eklendi.
-- **`yigitzra1n.app` güncellemelerinde `libyigitzra1n_sb.dylib` otomatik eşitleniyor (iPhone 6s ve iPhone 7 / 7 Plus):** İmzalı `libyigitzra1n_sb.dylib` dosyası doğrudan `yigitzra1n-app.zip` paketine gömüldü; `yigitzra1n-helper` artık hem uygulama güncellemesinde hem `Apply & Respring` sırasında `/usr/lib/libyigitzra1n_sb.dylib` dosyasını otomatik eşitleyip güncelliyor. Böylece uygulamayı güncelledikten sonra ayrıca manuel `sb_tweak` OTA kurmadan **X Gestures** ve diğer SpringBoard ayarları anında çalışıyor.
-- **Respring ve ilk açılışta çift SpringBoard yeniden başlatma sorunu giderildi (`yigitzra1n-helper`):** iOS 16'da ~9 saniye arayla iki kez SpringBoard yeniden başlatmasına yol açan Procursus `sbreload` çağrısı yerine tek geçişli `cfprefsd` + `SpringBoard` yeniden başlatmaya geçtim (`launchd.log` içinde tek spawn doğrulandı) ve `cmd_boot_reapply` içine ilk açılış yarışını önleyen `MobileGestalt` hazır olma kontrolü ekledim.
+- **iPhone 6s Plus desteği (`n66_ios16` · TSMC `N66mAP` ve Samsung `N66AP`, iOS 16.7.16):** Hem TSMC hem Samsung iPhone 6s Plus anakartları için doğrudan destek ekledim — kernelcache, SN2400 USB duvar adaptörü şarj DeviceTree yaması, 5.5" ekran/ses/kamera/baseband uyarlamaları, RootFS ve macOS/Linux tethered boot dahil.
+- **Deneysel Qualcomm iPhone 7 (`d10_ios18` · `D10AP` · `iPhone9,1`) ve iPhone 7 Plus (`d11_ios18` · `D11AP` · `iPhone9,2`) desteği (iOS 18.7.12):** Canlı Apple IPSW dosyalarından önceden hesaplanmış JSON kullanmadan dinamik olarak çalışan yeni baseband kext bağlayıcısını (`relink_qc_baseband_a10.py`) ile Qualcomm hücresel, sensör, kamera ve `Mav16 -> Mav17` overlay desteğini yazdım. Fiziksel Qualcomm cihazda henüz test etmediğim için **Deneysel** olarak işaretli.
+- **Yenilenmiş masaüstü arayüzü ve ayrı arka plan USB izleme thread'i (`yigitzra1n.app` / `yigitzra1n-gui`):** Ana ekranı çerçevesiz yuvarlak işlem simgeleri, çerçevesiz kapsül butonlar, üst alana taşınmış araç butonları (`Doctor`, `Install App`, `SSH RamDisk`, `Update`, `Uninstall`) ve ilk 5 karakteri görünür Destek ID maskesiyle yeniledim. Cihaz modu algılamasını (Normal / Recovery / DFU / PongoOS) pasif işletim sistemi USB taraması (`ioreg` / `/sys/bus/usb`) kullanan ayrı bir arka plan thread'ine taşıdım; böylece arayüz hiç takılmıyor ve DFU/kurulum/boot sırasında USB arayüzünü `irecovery` / `gaster` elinden çalmıyor. Manual DFU sayaç senkronizasyon hatalarını da düzelttim.
+- **SSH & Güvenlik sertleştirmesi ve uygulama içi Root Parolası / Wi-Fi SSH yönetimi:** Yeni kurulumlarda `sshd` varsayılan olarak yalnızca `127.0.0.1` / `::1` (USB tüneli) üzerinden dinliyor. Mevcut kullanıcıların düzenini bozmadan `yigitzra1n.app` içine Wi-Fi SSH açma/kapama ve SHA-512 (`$6$`) root parolası değiştirme menüsü (**SSH & Security**) ekledim.
+- **Kararlılık ve hata düzeltmeleri:** `yigitzra1n patch` sırasında eksik `libn71m_posterfix.dylib` otomatik çözümlemesi, eskiyen A10 LLB paketlerini taze TSS imzasıyla otomatik yenileme, `boot` sırasında eksik A10 imajlarını otomatik derleme, `fetch_deps.py` içinde macOS `Application Support` `hdiutil` izin hatasını önleyen `/tmp` bağlama düzeltmesi ve sorunsuz uygulama içi OTA için genişletilmiş `OTA_APPLY` izin listesi eklendi.
 
 ## Desteklenen cihazlar
 
 | Cihaz | Model / Board | Hedef ID | Hedef iOS | Bilgisayar | SEP & Baseband | Touch ID | Durum |
 |---|---|---|---|---|---|---|---|
 | **iPhone 6s** (4.7", A9 · Samsung & TSMC) | `iPhone8,1` · `N71` / `N71m` | `n71_ios16` | iOS 16.7.16 (`20H392`) | macOS 11+ & Linux `x86_64` | Evet | Hayır | Test edildi |
+| **iPhone 6s Plus** (5.5", A9 · Samsung & TSMC) | `iPhone8,2` · `N66` / `N66m` | `n66_ios16` | iOS 16.7.16 (`20H392`) | macOS 11+ & Linux `x86_64` | Evet | Hayır | Destekleniyor |
 | **iPhone 7 Plus** (5.5", A10 Intel) | `iPhone9,4` · `D111AP` | `d111_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Test edildi |
 | **iPhone 7** (4.7", A10 Intel) | `iPhone9,3` · `D101AP` | `d101_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Test edildi |
+| **iPhone 7 Plus** (5.5", A10 Qualcomm) | `iPhone9,2` · `D11AP` | `d11_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Deneysel |
+| **iPhone 7** (4.7", A10 Qualcomm) | `iPhone9,1` · `D10AP` | `d10_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Deneysel |
 
-> Yalnızca **Intel** modemli iPhone 7 / 7 Plus modelleri (`iPhone9,3` / `iPhone9,4`, BDID `0x0c` / `0x0e`) desteklenir. Qualcomm modeller (`iPhone9,1` / `iPhone9,2`) desteklenmez.
+> Qualcomm iPhone 7 / 7 Plus hedefleri (`iPhone9,1` / `iPhone9,2`, BDID `0x08` / `0x0a`) **Deneysel** durumdadır — imaj, kernel ve overlay derlemeleri doğrulandı ancak fiziksel Qualcomm donanımında canlı test henüz yapılmadı.
 
 ## Ne çalışıyor?
 
 - **Gerçek Secure Enclave:** Parola, Keychain, iCloud, App Store ve resmi Apple aktivasyonu (iPhone 7 / 7 Plus'ta Touch ID dahil).
 - **Hücresel ve bağlantı:** Sesli arama, SMS, 4G/LTE mobil veri, Kişisel Erişim Noktası, Wi-Fi, Bluetooth ve Konum Servisleri.
 - **Ses, sensörler ve güç:** Hoparlörler, mikrofonlar, Siri/Dikte, Taptic Engine, kamera ve flaş, pil yüzdesi/şarj, temiz kapanma ve termal yönetim.
-- **Cihaz içi `yigitzra1n.app`:** Dinamik Ada ve Dynamic Split durum çubuğu, Hep Açık Ekran (iOS 16), canlı pil/donanım bilgileri, OTA güncellemeler ve benimle doğrudan sohbet.
+- **Cihaz içi `yigitzra1n.app`:** Dinamik Ada ve Dynamic Split durum çubuğu, Hep Açık Ekran (iOS 16), SSH & Güvenlik ayarları (Wi-Fi SSH ve root parolası), canlı pil/donanım bilgileri, OTA güncellemeler ve benimle doğrudan sohbet.
 
 ## Ne çalışmıyor?
 
 - Bilgisayarsız boot yok. Telefon tamamen kapandığında bilgisayardan DFU + `Boot` ile açman gerekir.
-- iPhone 6s (`n71_ios16`) üzerinde Touch ID çalışmıyor.
-- Qualcomm iPhone 7 / 7 Plus (`iPhone9,1` / `iPhone9,2`), iPhone 6s Plus ve iPhone SE (1. nesil) desteklenmiyor.
+- iPhone 6s / 6s Plus (`n71_ios16` / `n66_ios16`) üzerinde Touch ID çalışmıyor.
+- Qualcomm iPhone 7 / 7 Plus (`d10_ios18` / `d11_ios18`) desteği deneyseldir ve fiziksel cihazda henüz test edilmedi.
+- iPhone SE (1. nesil) desteklenmiyor.
 
 ## Başlamadan önce
 
@@ -291,7 +311,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v5.4.14.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.0.0.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash
@@ -310,7 +330,7 @@ cd yigitzra1n
 ./yigitzra1n.sh doctor
 ```
 
-> `./yigitzra1n.sh` ilk çalıştırmada global `yigitzra1n` komutunu ekler; sonra istediğin yerden `yigitzra1n boot` yazabilirsin. Otomatik USB algılamayı geçersiz kılmak istersen `--target n71_ios16`, `--target d111_ios18` veya `--target d101_ios18` kullanabilirsin.
+> `./yigitzra1n.sh` ilk çalıştırmada global `yigitzra1n` komutunu ekler; sonra istediğin yerden `yigitzra1n boot` yazabilirsin. Otomatik USB algılamayı geçersiz kılmak istersen `--target n71_ios16`, `--target n66_ios16`, `--target d111_ios18`, `--target d101_ios18`, `--target d11_ios18` veya `--target d10_ios18` kullanabilirsin.
 
 ### 2. Sistem imajını hazırla
 
@@ -320,8 +340,8 @@ Masaüstü uygulamasında **Prepare** butonuna bas veya terminalden çalıştır
 ./yigitzra1n.sh prepare
 ```
 
-- **iPhone 6s:** 3 stok Apple IPSW'sini indirip yamalı iOS 16.7.16 RootFS, kernel, DeviceTree ve RamDisk imajlarını üretir.
-- **iPhone 7 Plus / iPhone 7:** Gerekli Apple firmware parçalarını indirir; A10 iOS 18.7.12 kernelcache, SEP, DeviceTree, LLB, dylib'ler, `yigitzra1n.app`, Procursus/Sileo/ElleKit overlay ve kurulum ramdisk'lerini derler.
+- **iPhone 6s / 6s Plus:** Gerekli stok Apple IPSW'lerini indirip yamalı iOS 16.7.16 RootFS, kernel, DeviceTree ve RamDisk imajlarını üretir.
+- **iPhone 7 Plus / iPhone 7 (Intel ve Qualcomm):** Gerekli Apple firmware parçalarını indirir; A10 iOS 18.7.12 kernelcache, SEP, DeviceTree, LLB, dylib'ler, `yigitzra1n.app`, Procursus/Sileo/ElleKit overlay ve kurulum ramdisk'lerini derler.
 
 ### 3. Cihaza kur
 
@@ -331,10 +351,10 @@ Telefon temiz stok **iOS 15.8.8** sürümündeyken USB-A ile bağla ve **Install
 ./yigitzra1n.sh install
 ```
 
-- **iPhone 6s (`POWER + HOME`):** Ekrandaki 3 Guided DFU adımıyla A9 boot bloğunu alıp iOS 16.7.16'yı kurar.
+- **iPhone 6s / 6s Plus (`POWER + HOME`):** Ekrandaki 3 Guided DFU adımıyla A9 boot bloğunu alıp iOS 16.7.16'yı kurar.
 - **iPhone 7 Plus / iPhone 7 (`POWER + VOLUME DOWN`):** 2 Guided DFU adımıyla ilerler:
   1. **Adım 1/2 (Preboot Bootstrap):** Cihazın 15.8.8 `apticket.der` biletini alır, A10 boot paketini imzalayıp Preboot'a yazar.
-  2. **Adım 2/2 (Kurulum ve APFS Split):** USB üzerinden iOS 18.7.12 + overlay'i yükler, Intel baseband/FactoryData bağlantılarını kurar, APFS Data+User bölümünü ayırıp yeniden başlatır. (Adım 1'den sonra kesilirse tekrar `install` çalıştırmak doğrudan Adım 2'den devam eder.)
+  2. **Adım 2/2 (Kurulum ve APFS Split):** USB üzerinden iOS 18.7.12 + overlay'i yükler, baseband/FactoryData bağlantılarını kurar, APFS Data+User bölümünü ayırıp yeniden başlatır. (Adım 1'den sonra kesilirse tekrar `install` çalıştırmak doğrudan Adım 2'den devam eder.)
 
 > DFU aşamasında Apple logosunda veya geçişte 5 saniyeden fazla takılırsa Lightning kablosunu 1 saniyeliğine çıkarıp geri tak.
 
@@ -360,7 +380,7 @@ Telefon tamamen kapandığında DFU moduna alıp **Boot** butonuna bas veya şun
 - `./yigitzra1n.sh ssh-ramdisk` — Kurtarma amaçlı SSH RamDisk açar (iPhone 6s).
 - `./yigitzra1n.sh uninstall` — Stok iOS 15.8.8'in Error 9 olmadan kurulması için APFS bölümünü sıfırlar.
 - `./yigitzra1n.sh message "mesajın" [--name ad]` — Doğrudan bana mesaj veya hata bildirimi yollar (`messages` yanıtları gösterir).
-- `./yigitzra1n.sh clean [--target n71_ios16|d111_ios18|d101_ios18]` — Yerel `build/` çıktılarını temizler (IPSW'lere ve kayıtlı boot bloklarına/paketlerine dokunmaz).
+- `./yigitzra1n.sh clean [--target n71_ios16|n66_ios16|d111_ios18|d101_ios18|d11_ios18|d10_ios18]` — Yerel `build/` çıktılarını temizler (IPSW'lere ve kayıtlı boot bloklarına/paketlerine dokunmaz).
 
 ## Not & İletişim
 
@@ -370,6 +390,12 @@ Tüm sorumluluk sana ait; başlamadan önce mutlaka yedeğini al. Uygulamadaki *
 - **X (Twitter):** `@springboard_app`
 
 ## Önceki sürümler
+
+### v5.4.14 ile gelenler
+
+- **iPhone 6s Kilit Ekranı 3D / KOLEKSİYONLAR duvar kağıdı siyah arka plan hatası düzeltildi (`posterboard_alpha_fix` v1.0 ve `libn71m_posterfix.dylib`):** `/Applications/PosterBoard.app/PosterBoard` içine `--weak` enjekte edilen `libn71m_posterfix.dylib` ile floating-layer snapshot'larında `setOpaque:NO` korundu, eski önbellek temizlendi ve yama yeni RootFS kurulumlarına, `yigitzra1n patch` komutuna ve cihaz içi OTA'ya eklendi.
+- **`yigitzra1n.app` güncellemelerinde `libyigitzra1n_sb.dylib` otomatik eşitleniyor (iPhone 6s ve iPhone 7 / 7 Plus):** İmzalı `libyigitzra1n_sb.dylib` doğrudan `yigitzra1n-app.zip` içine gömüldü; `yigitzra1n-helper` hem güncellemede hem `Apply & Respring` sırasında otomatik eşitliyor.
+- **Respring ve ilk açılışta çift SpringBoard yeniden başlatma sorunu giderildi (`yigitzra1n-helper`):** Tek geçişli `cfprefsd` + `SpringBoard` yeniden başlatmaya geçtim ve `cmd_boot_reapply` içine `MobileGestalt` hazır olma kontrolü ekledim.
 
 ### v5.4.13 ile gelenler
 

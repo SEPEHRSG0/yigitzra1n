@@ -560,6 +560,10 @@ def show_version(
         print("Status            : Up to date.")
     return EXIT_OK
 
+def _parse_semver_tuple(v: str):
+    nums = [int(x) for x in re.findall(r"\d+", (v or "").strip())]
+    return tuple(nums) if nums else None
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True)
@@ -568,6 +572,19 @@ def main() -> int:
     args = ap.parse_args()
 
     root = pathlib.Path(args.root).resolve()
+    if (root / ".no_auto_update").exists() or os.environ.get("YIGITZRA1N_NO_UPDATE") == "1":
+        if args.mode == "version":
+            local_ver = "unknown"
+            vf = root / "VERSION"
+            if vf.is_file():
+                local_ver = vf.read_text(encoding="utf-8", errors="ignore").strip() or "unknown"
+            print(f"Installed version : {local_ver}")
+            print(f"Install path      : {root}")
+            print("Latest version    : auto-update disabled")
+            return EXIT_OK
+        if args.mode in ("apply", "check"):
+            print("[=] Auto-update is disabled.")
+        return EXIT_OK
     repo_url = os.environ.get("YIGITZRA1N_UPDATE_REPO_URL", DEFAULT_REPO_URL)
     tarball_url = os.environ.get("YIGITZRA1N_UPDATE_TARBALL_URL", DEFAULT_TARBALL_URL)
     sha_url = os.environ.get("YIGITZRA1N_UPDATE_SHA_URL", DEFAULT_SHA_URL)
@@ -583,6 +600,16 @@ def main() -> int:
 
     explicit = args.mode == "apply"
     check_only = args.mode == "check"
+
+    if not args.force:
+        vf = root / "VERSION"
+        local_ver = vf.read_text(encoding="utf-8", errors="ignore").strip() if vf.is_file() else ""
+        remote_ver = fetch_remote_version(version_url, timeout)
+        lt, rt = _parse_semver_tuple(local_ver), _parse_semver_tuple(remote_ver or "")
+        if lt and rt and lt > rt:
+            if explicit or check_only:
+                print(f"[=] Local version (v{local_ver}) is newer than remote (v{remote_ver}); skipping downgrade (pass --force to override).")
+            return EXIT_OK
 
     if (root / ".git").exists() and has_working_git():
         return update_git_repo(root, repo_url, sha_url, branch, timeout, explicit, check_only, args.force)

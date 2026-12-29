@@ -346,8 +346,10 @@ def main() -> int:
 
     ipsw_globs = [
         ("iPhone 6s 15.8.8", "iPhone_4.7_15.8.8_19H422_Restore.ipsw"),
+        ("iPhone 6s Plus 15.8.8", "iPhone_5.5_15.8.8_19H422_Restore.ipsw"),
         ("iPad 5 16.7.16", "iPad_64bit_TouchID_ASTC_16.7.16_20H392_Restore.ipsw"),
         ("iPhone 8 16.7.16", "iPhone_4.7_P3_16.7.16_20H392_Restore.ipsw"),
+        ("iPhone 8 Plus 16.7.16", "iPhone_5.5_P3_16.7.16_20H392_Restore.ipsw"),
     ]
     for label, exact in ipsw_globs:
         matches = list(ipsw_dir.glob(exact)) if ipsw_dir.is_dir() else []
@@ -389,12 +391,18 @@ def main() -> int:
         p_warn(f"Missing host patcher tools in {rel_host}: {', '.join(host_missing)}")
 
     kpf_ok = (build_dir / "kernelcache.release.n71.im4p").is_file() or any(build_dir.glob("kernelcache*")) if build_dir.is_dir() else False
+    n66_kpf_ok = (build_dir / "n66_ios16/kernelcache.release.n66.im4p").is_file()
     if (build_dir / "hybrid_ipsw/098-68805-067.dmg").is_file() and (build_dir / "ssh_ramdisk_ipsw").is_dir() and (build_dir / "bin/hw_init_probe.bin").is_file():
-        p_ok("Patched build artifacts + Hybrid RootFS present (ready for install/boot)")
-    elif kpf_ok:
-        p_warn("Partial build/ artifacts found — run './yigitzra1n.sh prepare' to finish")
-    else:
-        p_info("No build/ artifacts yet (run './yigitzra1n.sh prepare')")
+        p_ok("Patched iPhone 6s (n71_ios16) build artifacts + Hybrid RootFS present (ready for install/boot)")
+    if (build_dir / "n66_ios16/hybrid_ipsw/098-68819-067.dmg").is_file() and (build_dir / "n66_ios16/ssh_ramdisk_ipsw").is_dir() and (build_dir / "bin/hw_init_probe.bin").is_file():
+        p_ok("Patched iPhone 6s Plus (n66_ios16) build artifacts + Hybrid RootFS present (ready for install/boot)")
+    elif n66_kpf_ok:
+        p_warn("Partial build/n66_ios16/ artifacts found — run './yigitzra1n.sh --target n66_ios16 prepare' to finish")
+    elif not ((build_dir / "hybrid_ipsw/098-68805-067.dmg").is_file() and (build_dir / "ssh_ramdisk_ipsw").is_dir() and (build_dir / "bin/hw_init_probe.bin").is_file()):
+        if kpf_ok:
+            p_warn("Partial build/ artifacts found — run './yigitzra1n.sh prepare' to finish")
+        else:
+            p_info("No build/ artifacts yet (run './yigitzra1n.sh prepare')")
 
     print("\n[6] Connected USB iOS Device")
     irec = which_bin("irecovery")
@@ -419,8 +427,12 @@ def main() -> int:
             bdid = kv.get("BDID", "").lower()
             pwnd = kv.get("PWND", "none")
             p_info(f"USB Recovery/DFU device: MODE={mode} CPID={cpid} BDID={bdid} PWND={pwnd}")
-            if bdid and bdid != "0x04":
-                p_fail(f"Unsupported board BDID={bdid} (only 4.7-inch iPhone 6s BDID 0x04 is supported)")
+            if bdid and bdid not in ("0x04", "0x06"):
+                p_fail(f"Unsupported board BDID={bdid} (supported A9 targets: iPhone 6s 0x04, iPhone 6s Plus 0x06)")
+            elif bdid == "0x06" and cpid == "0x8003":
+                p_ok("TSMC A9 (CPID 0x8003 / BDID 0x06 / N66mAP iPhone 6s Plus) — experimental target (n66_ios16)")
+            elif bdid == "0x06" and cpid == "0x8000":
+                p_ok("Samsung A9 (CPID 0x8000 / BDID 0x06 / N66AP iPhone 6s Plus) — experimental target (n66_ios16)")
             elif cpid == "0x8003":
                 p_ok("TSMC A9 (CPID 0x8003 / N71mAP) — supported target")
             elif cpid == "0x8000":
@@ -445,8 +457,13 @@ def main() -> int:
             ios_ver = prop("ProductVersion")
             ios_build = prop("BuildVersion")
             p_info(f"USB Normal device: ProductType={ptype or '?'} HardwareModel={hw or '?'} iOS={ios_ver or '?'} ({ios_build or '?'})")
-            if ptype == "iPhone8,1":
-                if hw.lower() == "n71ap":
+            if ptype in ("iPhone8,1", "iPhone8,2"):
+                if ptype == "iPhone8,2":
+                    if hw.lower() == "n66ap":
+                        p_ok("Supported iPhone 6s Plus — Samsung A9 (N66AP / CPID 0x8000 / BDID 0x06)")
+                    else:
+                        p_ok(f"Supported iPhone 6s Plus ({hw or 'N66mAP'})")
+                elif hw.lower() == "n71ap":
                     p_ok("Supported iPhone 6s — Samsung A9 (N71AP / CPID 0x8000)")
                 else:
                     p_ok(f"Supported iPhone 6s ({hw or 'N71mAP'})")
@@ -488,7 +505,7 @@ def main() -> int:
                 elif ios_ver:
                     p_warn(f"Device is on iOS {ios_ver} (install requires iOS 15.8.8 baseline)")
             elif ptype:
-                p_fail(f"Unsupported device {ptype} (only iPhone 6s / iPhone8,1 is supported)")
+                p_fail(f"Unsupported device {ptype} (supported A9 models: iPhone 6s / iPhone8,1 and iPhone 6s Plus / iPhone8,2)")
 
     if not found_any_dev:
         p_info("No USB iOS device detected (plug in your iPhone 6s via USB-A to Lightning for device checks)")

@@ -15,37 +15,6 @@ SEG_DATA_BASE = 0x14000
 SEG_DATADIRTY_BASE = 0x18000
 SEG_LINKEDIT_BASE = 0x1C000
 
-OLD_TEXT_BASE = 0x20C933000
-OLD_TEXT_END = 0x20C93FFF6
-OLD_DATACONST_BASE = 0x21497E670
-OLD_DATACONST_END = 0x21497F720
-OLD_DATA_BASE = 0x213A037F0
-OLD_DATA_END = 0x213A04018
-OLD_DATADIRTY_BASE = 0x214F12900
-OLD_DATADIRTY_END = 0x214F12A28
-
-def map_old_va(va: int):
-    if OLD_TEXT_BASE <= va < OLD_TEXT_END:
-        return SEG_TEXT_BASE + (va - OLD_TEXT_BASE)
-    if OLD_DATACONST_BASE <= va <= OLD_DATACONST_END:
-        return SEG_DATACONST_BASE + (va - 0x21497E000)
-    if OLD_DATA_BASE <= va <= OLD_DATA_END:
-        return SEG_DATA_BASE + (va - 0x213A03000)
-    if OLD_DATADIRTY_BASE <= va <= OLD_DATADIRTY_END:
-        return SEG_DATADIRTY_BASE + (va - 0x214F12000)
-    return None
-
-def map_old_page(pg: int):
-    if (OLD_TEXT_BASE & ~0xFFF) <= pg <= (OLD_TEXT_END & ~0xFFF):
-        return SEG_TEXT_BASE + (pg - OLD_TEXT_BASE)
-    if 0x21497E000 <= pg <= 0x21497F000:
-        return SEG_DATACONST_BASE + (pg - 0x21497E000)
-    if 0x213A03000 <= pg <= 0x213A04000:
-        return SEG_DATA_BASE + (pg - 0x213A03000)
-    if pg == 0x214F12000:
-        return SEG_DATADIRTY_BASE
-    return None
-
 def uleb(buf: bytes, pos: int):
     val, shift = 0, 0
     while True:
@@ -316,15 +285,16 @@ def main() -> None:
     _, _, _, has_sym_r16, _ = load_cache(args.r16_cache_dir)
 
     id_dylib_name = "/System/Library/PrivateFrameworks/WatchFacesWallpaperSupport.framework/WatchFacesWallpaperSupport"
-    wf_base = imgs_ip8.get(id_dylib_name, OLD_TEXT_BASE)
-    assert wf_base == OLD_TEXT_BASE, f"Unexpected WatchFacesWallpaperSupport base: 0x{wf_base:x}"
+    wf_base = imgs_ip8.get(id_dylib_name)
+    assert wf_base is not None, f"Missing {id_dylib_name} in iPhone 8/8 Plus shared cache"
 
-    hdr_text = rvm_ip8(OLD_TEXT_BASE, 0xCFF6)
-    _, _, _, _, ncmds, sizeofcmds, _, _ = struct.unpack_from("<8I", hdr_text, 0)
+    hdr_probe = rvm_ip8(wf_base, 0x4000)
+    _, _, _, _, ncmds, sizeofcmds, _, _ = struct.unpack_from("<8I", hdr_probe, 0)
 
     off = 32
     dylibs = []
     segs_raw = {}
+    seg_info = {}
     le_vm = 0
     fs_do = fs_ds = 0
     exp_to = exp_ts = 0
@@ -333,32 +303,85 @@ def main() -> None:
     src_ver = b""
 
     while off < 32 + sizeofcmds:
-        cmd, cs = struct.unpack_from("<II", hdr_text, off)
+        cmd, cs = struct.unpack_from("<II", hdr_probe, off)
         if cmd == 0x19:
-            sname = hdr_text[off + 8 : off + 24].split(b"\x00")[0].decode()
-            nsects = struct.unpack_from("<I", hdr_text, off + 64)[0]
-            segs_raw[sname] = hdr_text[off + 72 : off + 72 + nsects * 80]
+            sname = hdr_probe[off + 8 : off + 24].split(b"\x00")[0].decode()
+            vmaddr, vmsize, fileoff, filesize = struct.unpack_from("<QQQQ", hdr_probe, off + 24)
+            nsects = struct.unpack_from("<I", hdr_probe, off + 64)[0]
+            segs_raw[sname] = hdr_probe[off + 72 : off + 72 + nsects * 80]
+            seg_info[sname] = (vmaddr, vmsize, fileoff, filesize)
             if sname == "__LINKEDIT":
-                le_vm = struct.unpack_from("<Q", hdr_text, off + 24)[0]
+                le_vm = vmaddr
         elif cmd in (0x0C, 0x80000018):
-            so, _ts, cv, cmpv = struct.unpack_from("<IIII", hdr_text, off + 8)
-            nm = hdr_text[off + so : hdr_text.find(b"\x00", off + so)].decode()
+            so, _ts, cv, cmpv = struct.unpack_from("<IIII", hdr_probe, off + 8)
+            nm = hdr_probe[off + so : hdr_probe.find(b"\x00", off + so)].decode()
             dylibs.append((cmd, nm, cv, cmpv))
         elif cmd == 0x26:
-            fs_do, fs_ds = struct.unpack_from("<II", hdr_text, off + 8)
+            fs_do, fs_ds = struct.unpack_from("<II", hdr_probe, off + 8)
         elif cmd == 0x80000033:
-            exp_to, exp_ts = struct.unpack_from("<II", hdr_text, off + 8)
+            exp_to, exp_ts = struct.unpack_from("<II", hdr_probe, off + 8)
         elif cmd == 0x1B:
-            uuid_bytes = hdr_text[off + 8 : off + 24]
+            uuid_bytes = hdr_probe[off + 8 : off + 24]
         elif cmd == 0x32:
-            build_ver = hdr_text[off : off + cs]
+            build_ver = hdr_probe[off : off + cs]
         elif cmd == 0x2A:
-            src_ver = hdr_text[off : off + cs]
+            src_ver = hdr_probe[off : off + cs]
         off += cs
+
+    old_text_base, old_text_sz, _, _ = seg_info["__TEXT"]
+    old_dc_base, old_dc_sz, _, _ = seg_info["__DATA_CONST"]
+    old_da_base, old_da_sz, _, _ = seg_info["__DATA"]
+    old_dd_base, old_dd_vmsz, _, old_dd_fsz = seg_info["__DATA_DIRTY"]
+
+    assert old_text_base == wf_base and old_text_sz == 0xCFF6, (
+        f"Unexpected __TEXT layout: base=0x{old_text_base:x} sz=0x{old_text_sz:x}"
+    )
+    assert old_dc_sz == 0x10B0, f"Unexpected __DATA_CONST size: 0x{old_dc_sz:x}"
+    assert old_da_sz == 0x828, f"Unexpected __DATA size: 0x{old_da_sz:x}"
+    assert old_dd_vmsz == 0x128 and old_dd_fsz >= 0x110, (
+        f"Unexpected __DATA_DIRTY size: fsz=0x{old_dd_fsz:x} vmsz=0x{old_dd_vmsz:x}"
+    )
+
+    old_text_end = old_text_base + old_text_sz
+    old_dc_page = old_dc_base & ~0xFFF
+    old_dc_end = old_dc_base + old_dc_sz
+    dc_off = old_dc_base - old_dc_page
+
+    old_da_page = old_da_base & ~0xFFF
+    old_da_end = old_da_base + old_da_sz
+    da_off = old_da_base - old_da_page
+
+    old_dd_page = old_dd_base & ~0xFFF
+    old_dd_end = old_dd_base + old_dd_vmsz
+    dd_off = old_dd_base - old_dd_page
+
+    def map_old_va(va: int):
+        if old_text_base <= va < old_text_end:
+            return SEG_TEXT_BASE + (va - old_text_base)
+        if old_dc_base <= va <= old_dc_end:
+            return SEG_DATACONST_BASE + (va - old_dc_page)
+        if old_da_base <= va <= old_da_end:
+            return SEG_DATA_BASE + (va - old_da_page)
+        if old_dd_base <= va <= old_dd_end:
+            return SEG_DATADIRTY_BASE + (va - old_dd_page)
+        return None
+
+    def map_old_page(pg: int):
+        if (old_text_base & ~0xFFF) <= pg <= ((old_text_end - 1) & ~0xFFF):
+            return SEG_TEXT_BASE + (pg - old_text_base)
+        if old_dc_page <= pg <= ((old_dc_end - 1) & ~0xFFF):
+            return SEG_DATACONST_BASE + (pg - old_dc_page)
+        if old_da_page <= pg <= ((old_da_end - 1) & ~0xFFF):
+            return SEG_DATA_BASE + (pg - old_da_page)
+        if old_dd_page <= pg <= ((old_dd_end - 1) & ~0xFFF):
+            return SEG_DATADIRTY_BASE + (pg - old_dd_page)
+        return None
+
+    hdr_text = rvm_ip8(old_text_base, old_text_sz)
 
     func_starts = rlinkedit_bytes = rle_ip8(le_vm, fs_do, fs_ds) if fs_ds else b""
     orig_trie = rle_ip8(le_vm, exp_to, exp_ts)
-    assert orig_trie, "Failed reading original export trie from iPhone 8 dyldlinkedit"
+    assert orig_trie, "Failed reading original export trie from iPhone 8/8 Plus dyldlinkedit"
 
     def find_ordinal(orig_dp, sym):
         for idx, (cmd, nm, _, _) in enumerate(dylibs, 1):
@@ -370,17 +393,17 @@ def main() -> None:
         raise RuntimeError(f"Cannot find ordinal for {orig_dp}:{sym} in iPad 5 shared cache")
 
     text_buf = bytearray(PAGE_SIZE * 4)
-    text_buf[:0xCFF6] = hdr_text
+    text_buf[:old_text_sz] = hdr_text
     text_buf[:0x166C] = b"\x00" * 0x166C
 
     dc_buf = bytearray(PAGE_SIZE)
-    dc_buf[0x670:0x1720] = rvm_ip8(OLD_DATACONST_BASE, 0x10B0)
+    dc_buf[dc_off : dc_off + old_dc_sz] = rvm_ip8(old_dc_base, old_dc_sz)
 
     da_buf = bytearray(PAGE_SIZE)
-    da_buf[0x7F0:0x1018] = rvm_ip8(OLD_DATA_BASE, 0x828)
+    da_buf[da_off : da_off + old_da_sz] = rvm_ip8(old_da_base, old_da_sz)
 
     dd_buf = bytearray(PAGE_SIZE)
-    dd_buf[0x900:0xA10] = rvm_ip8(OLD_DATADIRTY_BASE, 0x110)
+    dd_buf[dd_off : dd_off + 0x110] = rvm_ip8(old_dd_base, 0x110)
 
     rebases = []
     binds = []
@@ -397,9 +420,15 @@ def main() -> None:
             str_cursor += len(s_bytes) + 1
         return sel_va_map[s_bytes]
 
+    selrefs_off = dc_off + 0x1010
+    selref_page = SEG_DATACONST_BASE + (selrefs_off & ~0xFFF)
+    assert ((selrefs_off & ~0xFFF) == ((selrefs_off + 20 * 8 - 1) & ~0xFFF)), (
+        f"__objc_selrefs crosses 4KB page boundary at 0x{selrefs_off:x}"
+    )
+
     sel_name_to_selref_va = {}
     for i in range(20):
-        slot_off = 0x1680 + i * 8
+        slot_off = selrefs_off + i * 8
         old_v = struct.unpack_from("<Q", dc_buf, slot_off)[0] & 0x3FFFFFFFF
         s_bytes = rvm_ip8(old_v, 128).split(b"\x00")[0]
         new_str_va = intern_sel_str(s_bytes)
@@ -409,7 +438,7 @@ def main() -> None:
 
     sym_to_got_va = {}
     for i in range(178):
-        slot_off = 0x670 + i * 8
+        slot_off = dc_off + i * 8
         old_v = struct.unpack_from("<Q", dc_buf, slot_off)[0] & 0x3FFFFFFFF
         local = map_old_va(old_v)
         if local is not None:
@@ -424,7 +453,12 @@ def main() -> None:
         else:
             raise RuntimeError(f"Unresolved __got[{i}] = 0x{old_v:x}")
 
-    for off in range(0xC00, 0x12B8, 8):
+    dc_const_off = dc_off + 0x590
+    dc_protolist_off = dc_off + 0xC48
+    dc_imageinfo_off = dc_off + 0xC68
+    dc_objcconst_off = dc_off + 0xC70
+
+    for off in range(dc_const_off, dc_protolist_off, 8):
         raw_v = struct.unpack_from("<Q", dc_buf, off)[0]
         if raw_v == 0:
             continue
@@ -450,13 +484,13 @@ def main() -> None:
             binds.append((1, off, ord_idx, sym, is_weak))
 
     for rel_off in (0x3F8, 0x3FC, 0x404):
-        off = 0xC00 + rel_off
+        off = dc_const_off + rel_off
         old_val = struct.unpack_from("<i", dc_buf, off)[0]
-        new_tgt = map_old_va(0x21497EC00 + rel_off + old_val)
+        new_tgt = map_old_va(old_dc_base + 0x590 + rel_off + old_val)
         assert new_tgt is not None
         struct.pack_into("<i", dc_buf, off, new_tgt - (SEG_DATACONST_BASE + off))
 
-    for off in range(0x12B8, 0x12D8, 8):
+    for off in range(dc_protolist_off, dc_imageinfo_off, 8):
         raw_v = struct.unpack_from("<Q", dc_buf, off)[0]
         if raw_v == 0:
             continue
@@ -465,83 +499,90 @@ def main() -> None:
         struct.pack_into("<Q", dc_buf, off, local)
         rebases.append((1, off))
 
-    for off in range(0x12E0, 0x1680, 8):
+    for off in range(dc_objcconst_off, selrefs_off, 8):
         raw_v = struct.unpack_from("<Q", dc_buf, off)[0]
         if raw_v == 0:
             continue
-        rel = off - 0x12E0
+        rel = off - dc_objcconst_off
         t = raw_v & 0x3FFFFFFFF
         if t < 0x180000000 or rel in (0x000, 0x018, 0x080, 0x0C8, 0x298, 0x2B8):
-            continue
-        if t == 0x1E1AC9CE8:
-            struct.pack_into("<Q", dc_buf, off, SEG_DATA_BASE + 0x8B0)
-            rebases.append((1, off))
             continue
         local = map_old_va(t)
         if local is not None:
             struct.pack_into("<Q", dc_buf, off, local)
             rebases.append((1, off))
-        else:
-            s_bytes = rvm_ip8(t, 128).split(b"\x00")[0]
-            assert len(s_bytes) > 0 and all(32 <= b < 127 for b in s_bytes)
-            struct.pack_into("<Q", dc_buf, off, intern_sel_str(s_bytes))
-            rebases.append((1, off))
+            continue
+        proto_raw = rvm_ip8(t, 32)
+        if rel == 0x008 and len(proto_raw) == 32:
+            q1 = struct.unpack_from("<Q", proto_raw, 8)[0] & 0x3FFFFFFFF
+            if rvm_ip8(q1, 16).split(b"\x00")[0] == b"NSObject":
+                struct.pack_into("<Q", dc_buf, off, SEG_DATA_BASE + da_off + 0xC0)
+                rebases.append((1, off))
+                continue
+        s_bytes = rvm_ip8(t, 128).split(b"\x00")[0]
+        assert len(s_bytes) > 0 and all(32 <= b < 127 for b in s_bytes), (
+            f"Unexpected external pointer in __objc_const rel=0x{rel:x}: 0x{t:x}"
+        )
+        struct.pack_into("<Q", dc_buf, off, intern_sel_str(s_bytes))
+        rebases.append((1, off))
 
-    img_flags = struct.unpack_from("<I", dc_buf, 0x12D8 + 4)[0]
-    struct.pack_into("<I", dc_buf, 0x12D8 + 4, img_flags & ~0x08)
-    for ml_off in (0x12F8, 0x13A8, 0x1578):
+    img_flags = struct.unpack_from("<I", dc_buf, dc_imageinfo_off + 4)[0]
+    struct.pack_into("<I", dc_buf, dc_imageinfo_off + 4, img_flags & ~0x08)
+    for ml_rel in (0x18, 0xC8, 0x298):
+        ml_off = dc_objcconst_off + ml_rel
         entsize_flags = struct.unpack_from("<I", dc_buf, ml_off)[0]
         struct.pack_into("<I", dc_buf, ml_off, entsize_flags & ~0x03)
 
-    for idx, local_proto_off in [(0, 0x848), (1, 0x8B0)]:
-        off = 0x7F0 + idx * 8
-        struct.pack_into("<Q", da_buf, off, SEG_DATA_BASE + local_proto_off)
+    for idx, local_proto_rel in [(0, 0x58), (1, 0xC0)]:
+        off = da_off + idx * 8
+        struct.pack_into("<Q", da_buf, off, SEG_DATA_BASE + da_off + local_proto_rel)
         rebases.append((2, off))
 
     for i in range(6):
-        off = 0x800 + i * 8
+        off = da_off + 0x10 + i * 8
         t = struct.unpack_from("<Q", da_buf, off)[0] & 0x3FFFFFFFF
         orig_dp, sym = a2s_ip8[t]
         ord_idx, is_weak = find_ordinal(orig_dp, sym)
         struct.pack_into("<Q", da_buf, off, 0)
         binds.append((2, off, ord_idx, sym, is_weak))
 
-    for off in (0x850, 0x858, 0x860, 0x880, 0x890, 0x8B8, 0x8C8, 0x8D8, 0x8E8, 0x8F8):
+    for rel in (0x60, 0x68, 0x70, 0x90, 0xA0, 0xC8, 0xD8, 0xE8, 0xF8, 0x108):
+        off = da_off + rel
         local = map_old_va(struct.unpack_from("<Q", da_buf, off)[0] & 0x3FFFFFFFF)
         assert local is not None
         struct.pack_into("<Q", da_buf, off, local)
         rebases.append((2, off))
 
     for rel_off in (0x0E0, 0x1F0, 0x1F8, 0x200, 0x220, 0x230, 0x238, 0x240):
-        off = 0x830 + rel_off
+        off = da_off + 0x40 + rel_off
         old_val = struct.unpack_from("<i", da_buf, off)[0]
-        new_tgt = map_old_va(0x213A03830 + rel_off + old_val)
+        new_tgt = map_old_va(old_da_base + 0x40 + rel_off + old_val)
         assert new_tgt is not None
         struct.pack_into("<i", da_buf, off, new_tgt - (SEG_DATA_BASE + off))
 
-    off = 0x900 + 0x108
+    off = dd_off + 0x108
     old_val = struct.unpack_from("<i", dd_buf, off)[0]
-    new_tgt = map_old_va(0x214F12900 + 0x108 + old_val)
+    new_tgt = map_old_va(old_dd_base + 0x108 + old_val)
     assert new_tgt is not None
     struct.pack_into("<i", dd_buf, off, new_tgt - (SEG_DATADIRTY_BASE + off))
 
     for rel_off in (0x004, 0x0D0):
         off = 0xC15C + rel_off
         old_val = struct.unpack_from("<i", text_buf, off)[0]
-        new_tgt = map_old_va(0x20C93F15C + rel_off + old_val)
+        new_tgt = map_old_va(old_text_base + 0xC15C + rel_off + old_val)
         assert new_tgt is not None
         struct.pack_into("<i", text_buf, off, new_tgt - (SEG_TEXT_BASE + off))
 
     remapped_const_rel = 0
     for off in range(0xB500, 0xBBC0, 4):
         old_val = struct.unpack_from("<i", text_buf, off)[0]
-        raw_tgt = OLD_TEXT_BASE + off + old_val
+        raw_tgt = old_text_base + off + old_val
         flag_bits = raw_tgt & 1
         base_tgt = raw_tgt & ~1
         if (
-            OLD_DATACONST_BASE <= base_tgt <= OLD_DATACONST_END
-            or OLD_DATA_BASE <= base_tgt <= OLD_DATA_END
-            or OLD_DATADIRTY_BASE <= base_tgt <= OLD_DATADIRTY_END
+            old_dc_base <= base_tgt <= old_dc_end
+            or old_da_base <= base_tgt <= old_da_end
+            or old_dd_base <= base_tgt <= old_dd_end
         ):
             new_tgt = map_old_va(base_tgt)
             assert new_tgt is not None, f"Unmapped __TEXT,__const rel32 at 0x{off:x} -> 0x{base_tgt:x}"
@@ -549,7 +590,8 @@ def main() -> None:
             remapped_const_rel += 1
     print(f"[+] Remapped {remapped_const_rel} Swift cross-segment rel32 pointers in __TEXT,__const")
 
-    extra_got_cursor = 0x1720
+    dc_end_off = dc_off + old_dc_sz
+    extra_got_cursor = dc_end_off
 
     def get_or_add_got_for_sym(orig_dp, sym):
         nonlocal extra_got_cursor
@@ -572,7 +614,7 @@ def main() -> None:
         soff = 0xAD5C + i * 12
         i0, _i1, _i2 = struct.unpack_from("<3I", text_buf, soff)
         assert (i0 & 0x9F00001F) == 0x90000010
-        pc = OLD_TEXT_BASE + soff
+        pc = old_text_base + soff
         imm = (((i0 >> 5) & 0x7FFFF) << 2) | ((i0 >> 29) & 0x3)
         if imm & (1 << 20):
             imm -= (1 << 21)
@@ -584,7 +626,7 @@ def main() -> None:
     for i in range(0, 0x96F0, 4):
         foff = 0x166C + i
         insn = struct.unpack_from("<I", text_buf, foff)[0]
-        old_pc = OLD_TEXT_BASE + foff
+        old_pc = old_text_base + foff
         new_pc = SEG_TEXT_BASE + foff
 
         if (insn & 0x9F000000) == 0x90000000:
@@ -599,7 +641,7 @@ def main() -> None:
                 ext_adrp_pages.pop(rd, None)
             else:
                 ext_adrp_pages[rd] = old_page
-                struct.pack_into("<I", text_buf, foff, enc_adrp(rd, new_pc, SEG_DATACONST_BASE + 0x1000))
+                struct.pack_into("<I", text_buf, foff, enc_adrp(rd, new_pc, selref_page))
         elif (insn & 0xFF800000) == 0x91000000:
             rn = (insn >> 5) & 0x1F
             rd = insn & 0x1F
@@ -615,7 +657,7 @@ def main() -> None:
             if imm26 & (1 << 25):
                 imm26 -= (1 << 26)
             old_tgt = old_pc + (imm26 << 2)
-            if not (OLD_TEXT_BASE <= old_tgt < OLD_TEXT_END):
+            if not (old_text_base <= old_tgt < old_text_end):
                 if old_tgt not in island_to_new_stub:
                     i0, i1, _i2 = struct.unpack_from("<3I", rvm_ip8(old_tgt, 12), 0)
                     imm = (((i0 >> 5) & 0x7FFFF) << 2) | ((i0 >> 29) & 0x3)
@@ -646,7 +688,7 @@ def main() -> None:
         if tsz > 0:
             fl, p2 = uleb(orig_trie, p)
             ad, _ = uleb(orig_trie, p2)
-            new_va = map_old_va(OLD_TEXT_BASE + ad)
+            new_va = map_old_va(old_text_base + ad)
             assert new_va is not None
             new_exports.append((pref, fl, new_va - SEG_TEXT_BASE))
         cp = p + tsz
@@ -735,12 +777,12 @@ def main() -> None:
             out.extend(sb)
         return out
 
-    new_text_sects = remap_sects(segs_raw["__TEXT"], OLD_TEXT_BASE, SEG_TEXT_BASE, is_text=True)
-    new_dc_sects = remap_sects(segs_raw["__DATA_CONST"], 0x21497E000, SEG_DATACONST_BASE)
-    if extra_got_cursor > 0x1720:
-        new_dc_sects.extend(lc_sect("__got_ext", "__DATA_CONST", SEG_DATACONST_BASE + 0x1720, extra_got_cursor - 0x1720, SEG_DATACONST_BASE + 0x1720, 3, 0))
-    new_da_sects = remap_sects(segs_raw["__DATA"], 0x213A03000, SEG_DATA_BASE)
-    new_dd_sects = remap_sects(segs_raw["__DATA_DIRTY"], 0x214F12000, SEG_DATADIRTY_BASE)
+    new_text_sects = remap_sects(segs_raw["__TEXT"], old_text_base, SEG_TEXT_BASE, is_text=True)
+    new_dc_sects = remap_sects(segs_raw["__DATA_CONST"], old_dc_page, SEG_DATACONST_BASE)
+    if extra_got_cursor > dc_end_off:
+        new_dc_sects.extend(lc_sect("__got_ext", "__DATA_CONST", SEG_DATACONST_BASE + dc_end_off, extra_got_cursor - dc_end_off, SEG_DATACONST_BASE + dc_end_off, 3, 0))
+    new_da_sects = remap_sects(segs_raw["__DATA"], old_da_page, SEG_DATA_BASE)
+    new_dd_sects = remap_sects(segs_raw["__DATA_DIRTY"], old_dd_page, SEG_DATADIRTY_BASE)
 
     cmds = [
         lc_seg("__TEXT", SEG_TEXT_BASE, PAGE_SIZE * 4, 0, PAGE_SIZE * 4, 5, 5, bytes(new_text_sects)),

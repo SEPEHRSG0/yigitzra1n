@@ -6,7 +6,7 @@ import plistlib
 import shutil
 
 
-MODELS = ("D101", "D111")
+MODELS = ("D101", "D111", "D10", "D11")
 LIBRARY = Path("System/Library")
 FRAMEWORKS = LIBRARY / "PrivateFrameworks"
 CAPTURE = FRAMEWORKS / "CMCapture.framework"
@@ -208,13 +208,13 @@ def stage_cameras(root15, root18, stage, model: str) -> None:
     donor = Path(root18) / CAPTURE / "J171"
     target = Path(stage) / CAPTURE / model
     session = "AVCaptureSession.plist"
-    convert_avcapture_plist(source / session, target / session, dual_cam=(model == "D111"))
+    convert_avcapture_plist(source / session, target / session, dual_cam=(model in ("D111", "D11")))
     for alias in ("J171", "J172"):
         folder = target.parent / alias
         folder.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(target / session, folder / session)
     setup = "CameraSetup.plist"
-    convert_camerasetup_plist(donor / setup, target / setup, source / setup, dual_cam=model == "D111")
+    convert_camerasetup_plist(donor / setup, target / setup, source / setup, dual_cam=(model in ("D111", "D11")))
     firebreak = Path(root18) / PANORAMA / "J171/firebreak-Configuration.plist"
     if firebreak.is_file():
         config = _load(firebreak)

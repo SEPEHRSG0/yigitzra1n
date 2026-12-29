@@ -203,6 +203,61 @@ MULTITOUCH_N71_XML = (
     '<key>DTPlatformBuild</key><string IDREF="71"/></dict>'
 )
 
+MULTITOUCH_N66_XML = (
+    '<dict><key>CFBundleName</key><string>AppleMultitouchSPIC1F15</string>'
+    '<key>CFBundleVersion</key><string IDREF="133"/>'
+    '<key>CFBundlePackageType</key><string IDREF="4"/>'
+    '<key>CFBundleShortVersionString</key><string IDREF="133"/>'
+    '<key>_PrelinkExecutableRelativePath</key><string>AppleMultitouchSPIC1F15</string>'
+    '<key>CFBundleInfoDictionaryVersion</key><string IDREF="7"/>'
+    '<key>CFBundleIdentifier</key><string>com.apple.driver.AppleMultitouchSPIC1F15</string>'
+    '<key>IOKitPersonalities</key><dict><key>AppleMultitouchSPI - C1,N66,2</key><dict>'
+    '<key>IOCFPlugInTypes</key><dict><key>0516B563-B15B-11DA-96EB-0014519758EF</key>'
+    '<string>AppleMultitouchSPI.kext/PlugIns/MultitouchHID.plugin</string></dict>'
+    '<key>CFBundleIdentifier</key><string>com.apple.driver.AppleMultitouchSPI</string>'
+    '<key>IOClass</key><string>AppleMultitouchN1SPI</string>'
+    '<key>IOProviderClass</key><string>AppleARMSPIDevice</string>'
+    '<key>IONameMatch</key><array><string>multi-touch,n66,2</string><string>multi-touch,n66</string></array>'
+    '<key>mt-merge-personality</key><string>C1F5C,2</string>'
+    '<key>fll-mval</key><integer size="64">0x17d3</integer>'
+    '<key>fll-mval-addr</key><integer size="64">0x10003060</integer>'
+    '<key>clk32-clock-enable-addr</key><integer size="64">0x10003518</integer>'
+    '<key>clk32-clock-enable-val</key><integer IDREF="36"/>'
+    '<key>fw-execute-addr</key><integer size="64">0x10003400</integer>'
+    '<key>cal-dl-addr</key><integer size="64">0x10009000</integer>'
+    '<key>prox-cal-addr</key><integer size="64">0x10009600</integer>'
+    '<key>reset-deassert-delay</key><integer ID="691" size="64">0xf</integer>'
+    '<key>touch-size-id</key><integer IDREF="78"/>'
+    '<key>ref-clk-div-val</key><integer IDREF="78"/>'
+    '<key>parser-type</key><integer IDREF="36"/>'
+    '<key>MinDigitizerPressureValue</key><integer IDREF="1"/>'
+    '<key>AccurateMaxDigitizerPressureValue</key><integer IDREF="294"/>'
+    '<key>ExtendedMaxDigitizerPressureValue</key><integer IDREF="82"/>'
+    '<key>inter-packet-delay-us</key><integer size="64">0x7d</integer>'
+    '<key>QueryIOReporterOnBoot</key><true/>'
+    '<key>Z2Compliant</key><true/>'
+    '<key>ForceSupported</key><true/>'
+    '<key>HIDServiceSupport</key><true/>'
+    '<key>SurrenderPowerControl</key><true/>'
+    '<key>Placement</key><integer size="64">1</integer>'
+    '</dict></dict>{PAD}'
+    '<key>CFBundleSignature</key><string IDREF="8"/>'
+    '<key>DTPlatformVersion</key><string IDREF="23"/>'
+    '<key>DTXcodeBuild</key><string IDREF="35"/>'
+    '<key>OSBundleLibraries</key><dict>'
+    '<key>com.apple.kpi.bsd</key><string IDREF="50"/>'
+    '<key>com.apple.kpi.libkern</key><string IDREF="50"/>'
+    '<key>com.apple.kpi.mach</key><string IDREF="50"/>'
+    '<key>com.apple.kpi.iokit</key><string IDREF="50"/>'
+    '<key>com.apple.driver.AppleMultitouchSPI</key><string IDREF="43"/>'
+    '<key>com.apple.kpi.unsupported</key><string IDREF="50"/>'
+    '<key>com.apple.driver.AppleARMPlatform</key><string IDREF="49"/>'
+    '</dict>'
+    '<key>UIDeviceFamily</key><array><integer IDREF="36"/></array>'
+    '<key>_PrelinkBundlePath</key><string>/System/Library/Extensions/AppleMultitouchSPI.kext/PlugIns/AppleMultitouchSPIC1F15.kext</string>'
+    '<key>DTPlatformBuild</key><string IDREF="71"/></dict>'
+)
+
 def apply_patches(buf: bytearray, patches: list) -> None:
     for off, orig_hex, repl_hex, desc in patches:
         orig = bytes.fromhex(orig_hex)
@@ -217,7 +272,7 @@ def apply_patches(buf: bytearray, patches: list) -> None:
             )
         buf[off : off + len(repl)] = repl
 
-def patch_multitouch_prelink_xml(buf: bytearray) -> None:
+def patch_multitouch_prelink_xml(buf: bytearray, model: str = "n71") -> None:
     off = 32
     ncmds = struct.unpack_from("<I", buf, 16)[0]
     pi_fo = pi_fsz = 0
@@ -267,13 +322,14 @@ def patch_multitouch_prelink_xml(buf: bytearray) -> None:
     assert start >= 0 and end > start, "Could not locate AppleMultitouchSPIC1F15 dict span"
 
     orig_len = end - start
-    base_xml = MULTITOUCH_N71_XML.replace("{PAD}", "").encode("utf-8")
+    template = MULTITOUCH_N66_XML if model == "n66" else MULTITOUCH_N71_XML
+    base_xml = template.replace("{PAD}", "").encode("utf-8")
     pad_len = orig_len - len(base_xml)
-    assert pad_len >= 0, f"N71 multitouch XML ({len(base_xml)}B) exceeds original dict ({orig_len}B)"
-    new_xml = MULTITOUCH_N71_XML.replace("{PAD}", " " * pad_len).encode("utf-8")
+    assert pad_len >= 0, f"{model.upper()} multitouch XML ({len(base_xml)}B) exceeds original dict ({orig_len}B)"
+    new_xml = template.replace("{PAD}", " " * pad_len).encode("utf-8")
     assert len(new_xml) == orig_len
     buf[pi_fo + start : pi_fo + end] = new_xml
-    print(f"  [+] Patched AppleMultitouchSPIC1F15 __PRELINK_INFO in-place ({orig_len} B, pad={pad_len} B)")
+    print(f"  [+] Patched AppleMultitouchSPIC1F15 __PRELINK_INFO ({model.upper()}) in-place ({orig_len} B, pad={pad_len} B)")
 
 def extract_kernel_from_ipsw(ipsw_path: Path, member: str):
     try:
@@ -297,14 +353,16 @@ def extract_kernel_from_ipsw(ipsw_path: Path, member: str):
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ipsw-1588", required=True, help="Stock iPhone 6s 15.8.8 IPSW")
+    ap.add_argument("--ipsw-1588", required=True, help="Stock iPhone 6s / 6s Plus 15.8.8 IPSW")
     ap.add_argument("--ipsw-ipad5", required=True, help="Stock iPad 5 16.7.16 IPSW")
     ap.add_argument("--out", required=True, help="Output IM4P path (e.g. build/kernelcache.release.n71.im4p)")
-    ap.add_argument("--board", choices=["n71m", "n71"], default="n71m")
+    ap.add_argument("--board", choices=["n71m", "n71", "n66m", "n66"], default="n71m")
+    ap.add_argument("--model", choices=["n71", "n66"], default="", help="A9 model family (inferred from --board when omitted)")
     ap.add_argument("--skip-ssv", action="store_true", help="Statically embed APFS SSV-skip livefs patches (runtime boot --skip-ssv works either way)")
     args = ap.parse_args()
 
-    kc15_member = "kernelcache.release.n71"
+    model = args.model or ("n66" if args.board.startswith("n66") else "n71")
+    kc15_member = f"kernelcache.release.{model}"
     kc16_member = "kernelcache.release.ipad6f"
 
     with tempfile.TemporaryDirectory(prefix="kc16_v6_") as tmp_s:
@@ -321,7 +379,7 @@ def main() -> None:
         buf = bytearray(kc16_raw)
         active_base = [p for p in BASE_KERNEL_PATCHES if p[0] not in SEP_LESS_PATCH_OFFSETS]
         apply_patches(buf, active_base)
-        patch_multitouch_prelink_xml(buf)
+        patch_multitouch_prelink_xml(buf, model=model)
         kc_base = tmp / "kc16_base.dec"
         kc_base.write_bytes(buf)
 

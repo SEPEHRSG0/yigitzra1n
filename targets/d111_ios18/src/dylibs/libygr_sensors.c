@@ -14,7 +14,19 @@ static const uint8_t kIntelSpoofDigest[20] = {
     0x6f, 0x58, 0x7c, 0x20, 0xa5, 0x37, 0x27, 0x92, 0xbb, 0xf8
 };
 
+static const char kQualcommSpoofProduct[] = "iPhone10,1";
+static const char kQualcommSpoofModel[] = "D20AP";
+static const uint32_t kQualcommSpoofProductType = 0x89cccc92u;
+static const uint8_t kQualcommSpoofDigest[20] = {
+    0xa9, 0xb0, 0x14, 0xbc, 0x70, 0xd7, 0xa9, 0x91, 0xa4, 0xdb,
+    0x2d, 0x1a, 0x54, 0x15, 0x62, 0x86, 0x44, 0x26, 0xb3, 0x18
+};
+
 static bool g_active = false;
+static const char *g_spoof_product = kIntelSpoofProduct;
+static const char *g_spoof_model = kIntelSpoofModel;
+static uint32_t g_spoof_product_type = kIntelSpoofProductType;
+static const uint8_t *g_spoof_digest = kIntelSpoofDigest;
 
 extern int MGIsDeviceOfType(const void *digest);
 extern uint32_t MGGetProductType(void);
@@ -24,20 +36,20 @@ extern void IOHIDEventGetVendorDefinedData(void *ev, uint8_t **data, long *len);
 
 static int ygr_MGIsDeviceOfType(const void *digest) {
     if (!g_active || !digest) return MGIsDeviceOfType(digest);
-    return memcmp(digest, kIntelSpoofDigest, sizeof(kIntelSpoofDigest)) == 0 ? 1 : 0;
+    return memcmp(digest, g_spoof_digest, 20) == 0 ? 1 : 0;
 }
 
 static uint32_t ygr_MGGetProductType(void) {
-    return g_active ? kIntelSpoofProductType : MGGetProductType();
+    return g_active ? g_spoof_product_type : MGGetProductType();
 }
 
 static CFTypeRef ygr_MGCopyAnswer(CFStringRef key, CFDictionaryRef opts) {
     if (g_active && key) {
         if (CFStringCompare(key, CFSTR("ProductType"), 0) == kCFCompareEqualTo) {
-            return CFStringCreateWithCString(kCFAllocatorDefault, kIntelSpoofProduct, kCFStringEncodingUTF8);
+            return CFStringCreateWithCString(kCFAllocatorDefault, g_spoof_product, kCFStringEncodingUTF8);
         }
         if (CFStringCompare(key, CFSTR("HWModelStr"), 0) == kCFCompareEqualTo) {
-            return CFStringCreateWithCString(kCFAllocatorDefault, kIntelSpoofModel, kCFStringEncodingUTF8);
+            return CFStringCreateWithCString(kCFAllocatorDefault, g_spoof_model, kCFStringEncodingUTF8);
         }
         if (CFStringCompare(key, CFSTR("contains-cellular-radio"), 0) == kCFCompareEqualTo) {
             return kCFBooleanFalse;
@@ -57,9 +69,9 @@ static int ygr_sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void 
     if (g_active && !newp && name && oldlenp) {
         const char *val = NULL;
         if (strcmp(name, "hw.machine") == 0 || strcmp(name, "hw.product") == 0) {
-            val = kIntelSpoofProduct;
+            val = g_spoof_product;
         } else if (strcmp(name, "hw.model") == 0 || strcmp(name, "hw.target") == 0) {
-            val = kIntelSpoofModel;
+            val = g_spoof_model;
         }
         if (val) {
             size_t need = strlen(val) + 1;
@@ -192,7 +204,19 @@ static void ygr_sensors_bootstrap(void) {
     char hw[32] = {0};
     size_t sz = sizeof(hw);
     if (sysctlbyname("hw.model", hw, &sz, NULL, 0) != 0) return;
-    if (strcmp(hw, "D101AP") != 0 && strcmp(hw, "D111AP") != 0) return;
+    if (strcmp(hw, "D101AP") == 0 || strcmp(hw, "D111AP") == 0) {
+        g_spoof_product = kIntelSpoofProduct;
+        g_spoof_model = kIntelSpoofModel;
+        g_spoof_product_type = kIntelSpoofProductType;
+        g_spoof_digest = kIntelSpoofDigest;
+    } else if (strcmp(hw, "D10AP") == 0 || strcmp(hw, "D11AP") == 0) {
+        g_spoof_product = kQualcommSpoofProduct;
+        g_spoof_model = kQualcommSpoofModel;
+        g_spoof_product_type = kQualcommSpoofProductType;
+        g_spoof_digest = kQualcommSpoofDigest;
+    } else {
+        return;
+    }
     g_active = true;
     install_spu_hook();
 }

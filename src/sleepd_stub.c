@@ -107,8 +107,11 @@ static void sync_preferences_state(void) {
     sysctlbyname("kern.osrelease", osrel, &sz, NULL, 0);
 
     int ok_hw = (strcmp(machine, "iPhone8,1") == 0) ||
+                (strcmp(machine, "iPhone8,2") == 0) ||
                 (strcmp(model, "N71mAP") == 0) ||
-                (strcmp(model, "N71AP") == 0);
+                (strcmp(model, "N71AP") == 0) ||
+                (strcmp(model, "N66mAP") == 0) ||
+                (strcmp(model, "N66AP") == 0);
     if (!ok_hw || strncmp(osrel, "22.", 3) != 0) return;
 
     char rec_path[128], rec_path_jb[128], rec_magic[64], d_path[128];

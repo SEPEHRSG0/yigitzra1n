@@ -12,6 +12,9 @@ if [[ "$HOST_OS" == "Darwin" && "$(id -u)" -ne 0 ]]; then
     "YIGITZRA1N_TOOL_VERSION=${YIGITZRA1N_TOOL_VERSION:-}" \
     "YIGITZRA1N_DEVICE_SOC=${YIGITZRA1N_DEVICE_SOC:-}" \
     "YIGITZRA1N_NO_TELEMETRY=${YIGITZRA1N_NO_TELEMETRY:-0}" \
+    "YIGITZRA1N_TARGET_MODEL=${YIGITZRA1N_TARGET_MODEL:-n71}" \
+    "N66_IBOOT_KEY=${N66_IBOOT_KEY:-}" \
+    "N66M_IBOOT_KEY=${N66M_IBOOT_KEY:-}" \
     bash "$0" "$@"
 fi
 
@@ -22,8 +25,60 @@ trap 'telemetry_trap_err "${TELEMETRY_CMD:-prepare}" "${TELEMETRY_STEP:-PREPARE_
 
 IPSW_DIR="${IPSW_DIR:-$ROOT_DIR/ipsw}"
 BUILD_DIR="$ROOT_DIR/build"
-HYBRID_DIR="$BUILD_DIR/hybrid_ipsw"
-SSH_RD_IPSW_DIR="$BUILD_DIR/ssh_ramdisk_ipsw"
+TARGET_MODEL="${YIGITZRA1N_TARGET_MODEL:-n71}"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --target)
+      case "$2" in
+        n66_ios16|n66ap_ios16|n66map_ios16|n66) TARGET_MODEL="n66" ;;
+        n71_ios16|n71) TARGET_MODEL="n71" ;;
+        *) echo "[ERROR] Unsupported A9 target for 06_build_rootfs.sh: $2" >&2; exit 2 ;;
+      esac
+      shift 2
+      ;;
+    *) echo "[ERROR] Unknown arg for 06_build_rootfs.sh: $1" >&2; exit 2 ;;
+  esac
+done
+
+if [[ "$TARGET_MODEL" == "n66" ]]; then
+  MODEL_A="N66"
+  MODEL_B="N66m"
+  MODEL_A_LOW="n66"
+  MODEL_B_LOW="n66m"
+  MODEL_AP="N66AP"
+  MODEL_MAP="N66mAP"
+  OS_DMG_NAME="098-68819-067.dmg"
+  HYBRID_DIR="$BUILD_DIR/n66_ios16/hybrid_ipsw"
+  SSH_RD_IPSW_DIR="$BUILD_DIR/n66_ios16/ssh_ramdisk_ipsw"
+  KC_FILE="$BUILD_DIR/n66_ios16/kernelcache.release.n66.im4p"
+  DT_MAP_FILE="$BUILD_DIR/n66_ios16/DeviceTree.n66map.im4p"
+  DT_AP_FILE="$BUILD_DIR/n66_ios16/DeviceTree.n66ap.im4p"
+  KC_NAME="kernelcache.release.n66"
+  DEVICE_LABEL="iPhone 6s Plus"
+  IPSW_1588_GLOB_SEL="$IPSW_6SP_1588_GLOB"
+  IPSW_IP8_GLOB_SEL="$IPSW_IP8P_16716_GLOB"
+  IP8_LABEL="iPhone 8 Plus"
+  JETSAM_DONOR_BASE="D21"
+else
+  MODEL_A="N71"
+  MODEL_B="N71m"
+  MODEL_A_LOW="n71"
+  MODEL_B_LOW="n71m"
+  MODEL_AP="N71AP"
+  MODEL_MAP="N71mAP"
+  OS_DMG_NAME="098-68805-067.dmg"
+  HYBRID_DIR="$BUILD_DIR/hybrid_ipsw"
+  SSH_RD_IPSW_DIR="$BUILD_DIR/ssh_ramdisk_ipsw"
+  KC_FILE="$BUILD_DIR/kernelcache.release.n71.im4p"
+  DT_MAP_FILE="$BUILD_DIR/DeviceTree.n71map.im4p"
+  DT_AP_FILE="$BUILD_DIR/DeviceTree.n71ap.im4p"
+  KC_NAME="kernelcache.release.n71"
+  DEVICE_LABEL="iPhone 6s"
+  IPSW_1588_GLOB_SEL="$IPSW_6S_1588_GLOB"
+  IPSW_IP8_GLOB_SEL="$IPSW_IP8_16716_GLOB"
+  IP8_LABEL="iPhone 8"
+  JETSAM_DONOR_BASE="D20"
+fi
 BIN_DIR="$BUILD_DIR/bin"
 PROCURSUS_DIR="$ROOT_DIR/.cache/procursus"
 VENV_PY="$ROOT_DIR/.venv/bin/python3"
@@ -37,9 +92,9 @@ find_ipsw() {
   echo "$f"
 }
 
-IPSW_1588="$(find_ipsw "$IPSW_6S_1588_GLOB")"
+IPSW_1588="$(find_ipsw "$IPSW_1588_GLOB_SEL")"
 IPSW_IPAD5="$(find_ipsw "$IPSW_IPAD5_16716_GLOB")"
-IPSW_IP8="$(find_ipsw "$IPSW_IP8_16716_GLOB")"
+IPSW_IP8="$(find_ipsw "$IPSW_IP8_GLOB_SEL")"
 
 if [[ "$HOST_OS" == "Darwin" ]]; then
   HOST_BIN_DIR="$ROOT_DIR/tools/host_bin"
@@ -50,9 +105,9 @@ fi
 [[ -d "$HOST_BIN_DIR" ]] || HOST_BIN_DIR="$ROOT_DIR/build/host_bin"
 
 for req in \
-  "$BUILD_DIR/kernelcache.release.n71.im4p" \
-  "$BUILD_DIR/DeviceTree.n71map.im4p" \
-  "$BUILD_DIR/DeviceTree.n71ap.im4p" \
+  "$KC_FILE" \
+  "$DT_MAP_FILE" \
+  "$DT_AP_FILE" \
   "$BUILD_DIR/098-68700-067.dmg" \
   "$BUILD_DIR/098-68700-067.dmg.trustcache" \
   "$BIN_DIR/sn2400_charger_daemon" \
@@ -74,6 +129,7 @@ for req in \
   "$ROOT_DIR/scripts/patch_backboardd.py" \
   "$ROOT_DIR/scripts/gen_vpv4_d20_tunings.py" \
   "$ROOT_DIR/scripts/patch_virtualaudio_vspd.py" \
+  "$ROOT_DIR/scripts/patch_clmigrator_n66.py" \
   "$ROOT_DIR/scripts/patch_jetsam_stability.py"; do
   [[ -f "$req" ]] || { echo "[ERROR] Missing build prerequisite: $req" >&2; exit 1; }
 done
@@ -354,52 +410,77 @@ with open(p, "wb") as f:
 print("[+] Patched BuildManifest.plist (MinimumSystemPartition=9000, SSV keys stripped)")
 PY
 
-cp -f "$BUILD_DIR/kernelcache.release.n71.im4p" "$HYBRID_DIR/kernelcache.release.n71"
-cp -f "$BUILD_DIR/kernelcache.release.n71.im4p" "$HYBRID_DIR/kernelcache.release.ipad6f"
-cp -f "$BUILD_DIR/DeviceTree.n71map.im4p" "$HYBRID_DIR/Firmware/all_flash/DeviceTree.n71map.im4p"
-if [[ -f "$BUILD_DIR/DeviceTree.n71ap.im4p" ]]; then
-  cp -f "$BUILD_DIR/DeviceTree.n71ap.im4p" "$HYBRID_DIR/Firmware/all_flash/DeviceTree.n71ap.im4p"
+cp -f "$KC_FILE" "$HYBRID_DIR/$KC_NAME"
+cp -f "$KC_FILE" "$HYBRID_DIR/kernelcache.release.ipad6f"
+cp -f "$DT_MAP_FILE" "$HYBRID_DIR/Firmware/all_flash/DeviceTree.${MODEL_B_LOW}ap.im4p"
+if [[ -f "$DT_AP_FILE" ]]; then
+  cp -f "$DT_AP_FILE" "$HYBRID_DIR/Firmware/all_flash/DeviceTree.${MODEL_A_LOW}ap.im4p"
 fi
 cp -f "$BUILD_DIR/098-68700-067.dmg" "$HYBRID_DIR/098-68700-067.dmg"
 ln -sf "098-68700-067.dmg" "$HYBRID_DIR/098-68739-067.dmg" 2>/dev/null || cp -f "$BUILD_DIR/098-68700-067.dmg" "$HYBRID_DIR/098-68739-067.dmg"
 cp -f "$BUILD_DIR/098-68700-067.dmg.trustcache" "$HYBRID_DIR/Firmware/098-68700-067.dmg.trustcache"
 cp -f "$BUILD_DIR/098-68700-067.dmg.trustcache" "$HYBRID_DIR/Firmware/098-68739-067.dmg.trustcache"
 
-echo "  [*] Staging iPad 5 16.7.16 SEP firmware (j72t->n71m, j72s->n71)..."
-unzip -p "$IPSW_IPAD5" "Firmware/all_flash/sep-firmware.j72t.RELEASE.im4p" > "$HYBRID_DIR/Firmware/all_flash/sep-firmware.n71m.RELEASE.im4p"
-unzip -p "$IPSW_IPAD5" "Firmware/all_flash/sep-firmware.j72s.RELEASE.im4p" > "$HYBRID_DIR/Firmware/all_flash/sep-firmware.n71.RELEASE.im4p"
+echo "  [*] Staging iPad 5 16.7.16 SEP firmware (j72t->${MODEL_B_LOW}, j72s->${MODEL_A_LOW})..."
+unzip -p "$IPSW_IPAD5" "Firmware/all_flash/sep-firmware.j72t.RELEASE.im4p" > "$HYBRID_DIR/Firmware/all_flash/sep-firmware.${MODEL_B_LOW}.RELEASE.im4p"
+unzip -p "$IPSW_IPAD5" "Firmware/all_flash/sep-firmware.j72s.RELEASE.im4p" > "$HYBRID_DIR/Firmware/all_flash/sep-firmware.${MODEL_A_LOW}.RELEASE.im4p"
 
-N71M_IBOOT_KEY="A1404DD7773E15B3B28A8EB218957B5D81F041FFD5043ABCBA3E893CE920E829AE42BDA3BCD0C81DF3E2E09E7069CE5F"
-IBOOT_N71M="$HYBRID_DIR/Firmware/all_flash/iBoot.n71m.RELEASE.im4p"
-if [[ -f "$IBOOT_N71M" ]]; then
-  echo "  [*] Decrypting & patching iBoot.n71m.RELEASE.im4p (iBootpatch2 -R)..."
-  "$HOST_BIN_DIR/img4" -i "$IBOOT_N71M" -o "$TMP_WORK/iBoot.n71m.dec" -k "$N71M_IBOOT_KEY"
-  "$HOST_BIN_DIR/iBootpatch2" -R -i "$TMP_WORK/iBoot.n71m.dec" -o "$TMP_WORK/iBoot.n71m.patched"
-  "$HOST_BIN_DIR/img4" -i "$TMP_WORK/iBoot.n71m.patched" -o "$IBOOT_N71M" -A -T ibot
-  rm -f "$TMP_WORK/iBoot.n71m.dec" "$TMP_WORK/iBoot.n71m.patched"
-fi
+if [[ "$TARGET_MODEL" == "n66" ]]; then
+  IBOOT_N66M="$HYBRID_DIR/Firmware/all_flash/iBoot.n66m.RELEASE.im4p"
+  if [[ -f "$IBOOT_N66M" ]]; then
+    if [[ -n "${N66M_IBOOT_KEY:-}" ]]; then
+      echo "  [*] Decrypting & patching iBoot.n66m.RELEASE.im4p (iBootpatch2 -R)..."
+      "$HOST_BIN_DIR/img4" -i "$IBOOT_N66M" -o "$TMP_WORK/iBoot.n66m.dec" -k "$N66M_IBOOT_KEY"
+      "$HOST_BIN_DIR/iBootpatch2" -R -i "$TMP_WORK/iBoot.n66m.dec" -o "$TMP_WORK/iBoot.n66m.patched"
+      "$HOST_BIN_DIR/img4" -i "$TMP_WORK/iBoot.n66m.patched" -o "$IBOOT_N66M" -A -T ibot
+      rm -f "$TMP_WORK/iBoot.n66m.dec" "$TMP_WORK/iBoot.n66m.patched"
+    else
+      echo "  [!] Warning: N66M_IBOOT_KEY not set — leaving iBoot.n66m.RELEASE.im4p encrypted (use --ibec-sep PongoOS path until key is supplied)." >&2
+    fi
+  fi
+  IBOOT_N66="$HYBRID_DIR/Firmware/all_flash/iBoot.n66.RELEASE.im4p"
+  if [[ -f "$IBOOT_N66" ]]; then
+    # Default 19H422 iBoot.n66 (Samsung A9 / N66AP) IV+key; overridable via N66_IBOOT_KEY env.
+    N66_IBOOT_KEY="${N66_IBOOT_KEY:-f0b707909d366d044c07a350803a6b6b7a625eb74d16a59f3ff4229cf65d82bcdbb712ad3963548dbd6583abded281e8}"
+    echo "  [*] Decrypting & patching iBoot.n66.RELEASE.im4p (Samsung A9 / iBootpatch2 -R)..."
+    "$HOST_BIN_DIR/img4" -i "$IBOOT_N66" -o "$TMP_WORK/iBoot.n66.dec" -k "$N66_IBOOT_KEY"
+    "$HOST_BIN_DIR/iBootpatch2" -R -i "$TMP_WORK/iBoot.n66.dec" -o "$TMP_WORK/iBoot.n66.patched"
+    "$HOST_BIN_DIR/img4" -i "$TMP_WORK/iBoot.n66.patched" -o "$IBOOT_N66" -A -T ibot
+    rm -f "$TMP_WORK/iBoot.n66.dec" "$TMP_WORK/iBoot.n66.patched"
+  fi
+else
+  N71M_IBOOT_KEY="A1404DD7773E15B3B28A8EB218957B5D81F041FFD5043ABCBA3E893CE920E829AE42BDA3BCD0C81DF3E2E09E7069CE5F"
+  IBOOT_N71M="$HYBRID_DIR/Firmware/all_flash/iBoot.n71m.RELEASE.im4p"
+  if [[ -f "$IBOOT_N71M" ]]; then
+    echo "  [*] Decrypting & patching iBoot.n71m.RELEASE.im4p (iBootpatch2 -R)..."
+    "$HOST_BIN_DIR/img4" -i "$IBOOT_N71M" -o "$TMP_WORK/iBoot.n71m.dec" -k "$N71M_IBOOT_KEY"
+    "$HOST_BIN_DIR/iBootpatch2" -R -i "$TMP_WORK/iBoot.n71m.dec" -o "$TMP_WORK/iBoot.n71m.patched"
+    "$HOST_BIN_DIR/img4" -i "$TMP_WORK/iBoot.n71m.patched" -o "$IBOOT_N71M" -A -T ibot
+    rm -f "$TMP_WORK/iBoot.n71m.dec" "$TMP_WORK/iBoot.n71m.patched"
+  fi
 
-N71_IBOOT_KEY="5EC0997070B22C6CE066721686B7DFB3FFD2F42EED5ACF9BEC1AA86BB34BFB88E7AD4A5DFAB554D263049F00779EB22F"
-IBOOT_N71="$HYBRID_DIR/Firmware/all_flash/iBoot.n71.RELEASE.im4p"
-if [[ -f "$IBOOT_N71" ]]; then
-  echo "  [*] Decrypting & patching iBoot.n71.RELEASE.im4p (Samsung A9 / iBootpatch2 -R)..."
-  "$HOST_BIN_DIR/img4" -i "$IBOOT_N71" -o "$TMP_WORK/iBoot.n71.dec" -k "$N71_IBOOT_KEY"
-  "$HOST_BIN_DIR/iBootpatch2" -R -i "$TMP_WORK/iBoot.n71.dec" -o "$TMP_WORK/iBoot.n71.patched"
-  "$HOST_BIN_DIR/img4" -i "$TMP_WORK/iBoot.n71.patched" -o "$IBOOT_N71" -A -T ibot
-  rm -f "$TMP_WORK/iBoot.n71.dec" "$TMP_WORK/iBoot.n71.patched"
+  N71_IBOOT_KEY="5EC0997070B22C6CE066721686B7DFB3FFD2F42EED5ACF9BEC1AA86BB34BFB88E7AD4A5DFAB554D263049F00779EB22F"
+  IBOOT_N71="$HYBRID_DIR/Firmware/all_flash/iBoot.n71.RELEASE.im4p"
+  if [[ -f "$IBOOT_N71" ]]; then
+    echo "  [*] Decrypting & patching iBoot.n71.RELEASE.im4p (Samsung A9 / iBootpatch2 -R)..."
+    "$HOST_BIN_DIR/img4" -i "$IBOOT_N71" -o "$TMP_WORK/iBoot.n71.dec" -k "$N71_IBOOT_KEY"
+    "$HOST_BIN_DIR/iBootpatch2" -R -i "$TMP_WORK/iBoot.n71.dec" -o "$TMP_WORK/iBoot.n71.patched"
+    "$HOST_BIN_DIR/img4" -i "$TMP_WORK/iBoot.n71.patched" -o "$IBOOT_N71" -A -T ibot
+    rm -f "$TMP_WORK/iBoot.n71.dec" "$TMP_WORK/iBoot.n71.patched"
+  fi
 fi
 
 if [[ -f "$BUILD_DIR/ssh_ramdisk.im4p" && -f "$BUILD_DIR/ssh_ramdisk.trustcache" ]]; then
   rm -rf "$SSH_RD_IPSW_DIR"
   mkdir -p "$SSH_RD_IPSW_DIR"
   cp -a "$HYBRID_DIR/BuildManifest.plist" "$HYBRID_DIR/Restore.plist" "$HYBRID_DIR/Firmware" "$SSH_RD_IPSW_DIR/"
-  cp -f "$HYBRID_DIR/kernelcache.release.n71" "$SSH_RD_IPSW_DIR/kernelcache.release.n71"
+  cp -f "$HYBRID_DIR/$KC_NAME" "$SSH_RD_IPSW_DIR/$KC_NAME"
   cp -f "$HYBRID_DIR/kernelcache.release.ipad6f" "$SSH_RD_IPSW_DIR/kernelcache.release.ipad6f"
   cp -f "$BUILD_DIR/ssh_ramdisk.im4p" "$SSH_RD_IPSW_DIR/098-68700-067.dmg"
   ln -sf "098-68700-067.dmg" "$SSH_RD_IPSW_DIR/098-68739-067.dmg" 2>/dev/null || cp -f "$BUILD_DIR/ssh_ramdisk.im4p" "$SSH_RD_IPSW_DIR/098-68739-067.dmg"
   cp -f "$BUILD_DIR/ssh_ramdisk.trustcache" "$SSH_RD_IPSW_DIR/Firmware/098-68700-067.dmg.trustcache"
   cp -f "$BUILD_DIR/ssh_ramdisk.trustcache" "$SSH_RD_IPSW_DIR/Firmware/098-68739-067.dmg.trustcache"
-  touch "$SSH_RD_IPSW_DIR/098-68805-067.dmg"
+  touch "$SSH_RD_IPSW_DIR/$OS_DMG_NAME"
   echo "[+] Staged SSH RamDisk boot directory: $SSH_RD_IPSW_DIR"
 fi
 
@@ -425,12 +506,14 @@ IFS='|' read -r IP8_OS IP8_SYS IP8_APP <<< "$(resolve_ipsw_dmgs "$IPSW_IP8")"
 mkdir -p "$TMP_WORK/dmgs"
 
 if [[ "$HOST_OS" != "Darwin" ]]; then
-  OUT_DMG="$HYBRID_DIR/098-68805-067.dmg"
+  OUT_DMG="$HYBRID_DIR/$OS_DMG_NAME"
   "$VENV_PY" "$ROOT_DIR/scripts/linux_build_rootfs.py" \
     --root "$ROOT_DIR" --build-dir "$BUILD_DIR" --hybrid-dir "$HYBRID_DIR" \
     --bin-dir "$BIN_DIR" --host-bin-dir "$HOST_BIN_DIR" \
     --procursus-dir "$PROCURSUS_DIR" --venv-py "$VENV_PY" \
     --work-dir "$TMP_WORK" \
+    --target-model "$TARGET_MODEL" \
+    --os-dmg-name "$OS_DMG_NAME" \
     --ipsw-1588 "$IPSW_1588" --ipsw-ipad5 "$IPSW_IPAD5" --ipsw-ip8 "$IPSW_IP8" \
     --ipad-os "$IPAD_OS" --ipad-sys "$IPAD_SYS" --ipad-app "$IPAD_APP" \
     --i15-os "$I15_OS" --ip8-os "$IP8_OS" --ip8-sys "$IP8_SYS" --ip8-app "$IP8_APP"
@@ -463,12 +546,34 @@ detach_if_mounted "$MNT_SYS"
 detach_if_mounted "$MNT_APP"
 rm -f "$TMP_WORK/dmgs/ipad5_sys.dmg" "$TMP_WORK/dmgs/ipad5_app.dmg"
 
-echo "  [*] Patching dyld_shared_cache_arm64.05 (N71AP/N71mAP -> J128AP Mav13 PCIe profile)..."
-DSC05="$MNT_R16/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64.05"
-"$BIN_DIR/dscpatch_n71" "$DSC05" "$TMP_WORK/dyld_shared_cache_arm64.05.patched"
+echo "  [*] Patching dyld_shared_cache_arm64.05 (${MODEL_AP}/${MODEL_MAP} -> J128AP Mav13 PCIe profile)..."
+DSC_DIR="$MNT_R16/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld"
+DSC05="$DSC_DIR/dyld_shared_cache_arm64.05"
+if [[ "$TARGET_MODEL" == "n66" ]]; then
+  "$BIN_DIR/dscpatch_n71" "$DSC05" "$TMP_WORK/dyld_shared_cache_arm64.05.patched" --n66
+else
+  "$BIN_DIR/dscpatch_n71" "$DSC05" "$TMP_WORK/dyld_shared_cache_arm64.05.patched"
+fi
 mv -f "$TMP_WORK/dyld_shared_cache_arm64.05.patched" "$DSC05"
 chown root:wheel "$DSC05"
 chmod 755 "$DSC05"
+
+if [[ "$TARGET_MODEL" == "n66" ]]; then
+  for _dsc_spec in "09:atc" "13:mav13" "31:pool31"; do
+    _dsc_num="${_dsc_spec%%:*}"
+    _dsc_mode="${_dsc_spec##*:}"
+    _dsc_file="$DSC_DIR/dyld_shared_cache_arm64.${_dsc_num}"
+    if [[ -f "$_dsc_file" ]]; then
+      echo "  [*] Patching dyld_shared_cache_arm64.${_dsc_num} (${_dsc_mode}, n66)..."
+      "$BIN_DIR/dscpatch_n71" "$_dsc_file" "$TMP_WORK/dyld_shared_cache_arm64.${_dsc_num}.patched" "$_dsc_mode"
+      mv -f "$TMP_WORK/dyld_shared_cache_arm64.${_dsc_num}.patched" "$_dsc_file"
+      chown root:wheel "$_dsc_file"
+      chmod 755 "$_dsc_file"
+    else
+      echo "  [!] DSC${_dsc_num} not found at $_dsc_file — skipping ${_dsc_mode} patch"
+    fi
+  done
+fi
 
 if [[ ! -e "$MNT_R16/System/Library/Caches/com.apple.dyld" ]]; then
   ln -s ../../Cryptexes/OS/System/Library/Caches/com.apple.dyld "$MNT_R16/System/Library/Caches/com.apple.dyld"
@@ -483,18 +588,29 @@ copy_if_exists() {
   fi
 }
 
-echo "=== [4/7] Copying iPhone 6s 15.8.8 Hardware Firmware, Thermal Profile, Camera ISP Profiles, Audio Tunings & AOP ==="
-extract_zip_entry "$IPSW_1588" "$I15_OS" "$TMP_WORK/dmgs/i15_os.dmg" "iPhone 6s 15.8.8 RootFS ($I15_OS)"
+echo "=== [4/7] Copying ${DEVICE_LABEL} 15.8.8 Hardware Firmware, Thermal Profile, Camera ISP Profiles, Audio Tunings & AOP ==="
+extract_zip_entry "$IPSW_1588" "$I15_OS" "$TMP_WORK/dmgs/i15_os.dmg" "${DEVICE_LABEL} 15.8.8 RootFS ($I15_OS)"
 hdiutil attach -readonly -noverify -noautoopen -nobrowse -mountpoint "$MNT_R15" "$TMP_WORK/dmgs/i15_os.dmg" >/dev/null
 rsync -aq --ignore-existing "$MNT_R15/usr/share/firmware/" "$MNT_R16/usr/share/firmware/" >/dev/null 2>&1
+if [[ "$TARGET_MODEL" == "n66" ]]; then
+  _n66_mt_src="$MNT_R15/usr/share/firmware/multitouch/N66.mtprops"
+  if [[ -f "$_n66_mt_src" ]]; then
+    mkdir -p "$MNT_R16/usr/share/firmware/multitouch"
+    for _mt_dst in J71s.mtprops J71t.mtprops N66AP.mtprops N66mAP.mtprops; do
+      cp -f "$_n66_mt_src" "$MNT_R16/usr/share/firmware/multitouch/$_mt_dst"
+      chown root:wheel "$MNT_R16/usr/share/firmware/multitouch/$_mt_dst"
+      chmod 644 "$MNT_R16/usr/share/firmware/multitouch/$_mt_dst"
+    done
+  fi
+fi
 if [[ -d "$MNT_R15/usr/lib/bbmasks" ]]; then
   mkdir -p "$MNT_R16/usr/lib/bbmasks"
   rsync -aq --ignore-existing "$MNT_R15/usr/lib/bbmasks/" "$MNT_R16/usr/lib/bbmasks/" >/dev/null 2>&1
 fi
-copy_if_exists "$MNT_R15/System/Library/ThermalMonitor/N71AP-Info.plist" "$MNT_R16/System/Library/ThermalMonitor/N71AP-Info.plist"
-copy_if_exists "$MNT_R15/System/Library/ThermalMonitor/N71mAP-Info.plist" "$MNT_R16/System/Library/ThermalMonitor/N71mAP-Info.plist"
+copy_if_exists "$MNT_R15/System/Library/ThermalMonitor/${MODEL_AP}-Info.plist" "$MNT_R16/System/Library/ThermalMonitor/${MODEL_AP}-Info.plist"
+copy_if_exists "$MNT_R15/System/Library/ThermalMonitor/${MODEL_MAP}-Info.plist" "$MNT_R16/System/Library/ThermalMonitor/${MODEL_MAP}-Info.plist"
 mkdir -p "$MNT_R16/usr/local/share/backups"
-for tm_board in N71AP N71mAP; do
+for tm_board in "$MODEL_AP" "$MODEL_MAP"; do
   tm_p="$MNT_R16/System/Library/ThermalMonitor/${tm_board}-Info.plist"
   if [[ -f "$tm_p" ]]; then
     cp -f "$tm_p" "$MNT_R16/usr/local/share/backups/${tm_board}-Info.plist.orig"
@@ -502,21 +618,21 @@ for tm_board in N71AP N71mAP; do
     chmod 644 "$tm_p" "$MNT_R16/usr/local/share/backups/${tm_board}-Info.plist.orig"
   fi
 done
-copy_if_exists "$MNT_R15/System/Library/Frameworks/MediaToolbox.framework/N71" "$MNT_R16/System/Library/Frameworks/MediaToolbox.framework/N71"
-copy_if_exists "$MNT_R15/System/Library/Frameworks/MediaToolbox.framework/N71m" "$MNT_R16/System/Library/Frameworks/MediaToolbox.framework/N71m"
-copy_if_exists "$MNT_R15/System/Library/PrivateFrameworks/ACTFramework.framework/N71" "$MNT_R16/System/Library/PrivateFrameworks/ACTFramework.framework/N71"
-copy_if_exists "$MNT_R15/System/Library/PrivateFrameworks/ACTFramework.framework/N71m" "$MNT_R16/System/Library/PrivateFrameworks/ACTFramework.framework/N71m"
-copy_if_exists "$MNT_R15/System/Library/LaunchDaemons/com.apple.jetsamproperties.N71.plist" "$MNT_R16/System/Library/LaunchDaemons/com.apple.jetsamproperties.N71.plist"
-copy_if_exists "$MNT_R15/System/Library/LaunchDaemons/com.apple.jetsamproperties.N71m.plist" "$MNT_R16/System/Library/LaunchDaemons/com.apple.jetsamproperties.N71m.plist"
+copy_if_exists "$MNT_R15/System/Library/Frameworks/MediaToolbox.framework/$MODEL_A" "$MNT_R16/System/Library/Frameworks/MediaToolbox.framework/$MODEL_A"
+copy_if_exists "$MNT_R15/System/Library/Frameworks/MediaToolbox.framework/$MODEL_B" "$MNT_R16/System/Library/Frameworks/MediaToolbox.framework/$MODEL_B"
+copy_if_exists "$MNT_R15/System/Library/PrivateFrameworks/ACTFramework.framework/$MODEL_A" "$MNT_R16/System/Library/PrivateFrameworks/ACTFramework.framework/$MODEL_A"
+copy_if_exists "$MNT_R15/System/Library/PrivateFrameworks/ACTFramework.framework/$MODEL_B" "$MNT_R16/System/Library/PrivateFrameworks/ACTFramework.framework/$MODEL_B"
+copy_if_exists "$MNT_R15/System/Library/LaunchDaemons/com.apple.jetsamproperties.${MODEL_A}.plist" "$MNT_R16/System/Library/LaunchDaemons/com.apple.jetsamproperties.${MODEL_A}.plist"
+copy_if_exists "$MNT_R15/System/Library/LaunchDaemons/com.apple.jetsamproperties.${MODEL_B}.plist" "$MNT_R16/System/Library/LaunchDaemons/com.apple.jetsamproperties.${MODEL_B}.plist"
 if [[ -d "$MNT_R15/System/Library/ProductDocuments/RegulatoryImages" ]]; then
   mkdir -p "$MNT_R16/System/Library/ProductDocuments/RegulatoryImages"
-  rsync -aqm --ignore-existing --include='*N71*' --exclude='*' \
+  rsync -aqm --ignore-existing --include="*${MODEL_A}*" --exclude='*' \
     "$MNT_R15/System/Library/ProductDocuments/RegulatoryImages/" \
     "$MNT_R16/System/Library/ProductDocuments/RegulatoryImages/" >/dev/null 2>&1 || true
 fi
-copy_if_exists "$MNT_R15/System/Library/PrivateFrameworks/CMCapture.framework/N71" "$MNT_R16/System/Library/PrivateFrameworks/CMCapture.framework/N71"
-copy_if_exists "$MNT_R15/System/Library/PrivateFrameworks/CMCapture.framework/N71m" "$MNT_R16/System/Library/PrivateFrameworks/CMCapture.framework/N71m"
-for cam_model in N71 N71m; do
+copy_if_exists "$MNT_R15/System/Library/PrivateFrameworks/CMCapture.framework/$MODEL_A" "$MNT_R16/System/Library/PrivateFrameworks/CMCapture.framework/$MODEL_A"
+copy_if_exists "$MNT_R15/System/Library/PrivateFrameworks/CMCapture.framework/$MODEL_B" "$MNT_R16/System/Library/PrivateFrameworks/CMCapture.framework/$MODEL_B"
+for cam_model in "$MODEL_A" "$MODEL_B"; do
   if [[ -f "$MNT_R16/System/Library/PrivateFrameworks/CMCapture.framework/$cam_model/AVCaptureSession.plist" ]]; then
     "$VENV_PY" "$ROOT_DIR/scripts/patch_cmcapture_plist.py" \
       "$MNT_R16/System/Library/PrivateFrameworks/CMCapture.framework/$cam_model/AVCaptureSession.plist"
@@ -530,12 +646,12 @@ mkdir -p "$MNT_R16/usr/local/share/yigitzra1n"
 : > "$MNT_R16/usr/local/share/yigitzra1n/.cam_v1_ready"
 chown root:wheel "$MNT_R16/usr/local/share/yigitzra1n" "$MNT_R16/usr/local/share/yigitzra1n/.cam_v1_ready"
 chmod 644 "$MNT_R16/usr/local/share/yigitzra1n/.cam_v1_ready"
-copy_if_exists "$MNT_R15/Library/Audio/Tunings/N71" "$MNT_R16/Library/Audio/Tunings/N71"
-if [[ -d "$MNT_R16/Library/Audio/Tunings/N71" ]]; then
-  "$VENV_PY" "$ROOT_DIR/scripts/gen_vpv4_d20_tunings.py" "$MNT_R16/Library/Audio/Tunings/N71" "n71"
+copy_if_exists "$MNT_R15/Library/Audio/Tunings/$MODEL_A" "$MNT_R16/Library/Audio/Tunings/$MODEL_A"
+if [[ -d "$MNT_R16/Library/Audio/Tunings/$MODEL_A" ]]; then
+  "$VENV_PY" "$ROOT_DIR/scripts/gen_vpv4_d20_tunings.py" "$MNT_R16/Library/Audio/Tunings/$MODEL_A" "$MODEL_A_LOW"
 fi
-if [[ -d "$MNT_R16/Library/Audio/Tunings/N71" && ! -e "$MNT_R16/Library/Audio/Tunings/N71m" ]]; then
-  ln -sfn "N71" "$MNT_R16/Library/Audio/Tunings/N71m"
+if [[ -d "$MNT_R16/Library/Audio/Tunings/$MODEL_A" && ! -e "$MNT_R16/Library/Audio/Tunings/$MODEL_B" ]]; then
+  ln -sfn "$MODEL_A" "$MNT_R16/Library/Audio/Tunings/$MODEL_B"
 fi
 
 mkdir -p "$MNT_R16/usr/local/share/firmware" "$MNT_R16/usr/local/share/backups" "$MNT_R16/usr/local/libexec" "$MNT_R16/usr/local/bin"
@@ -551,8 +667,8 @@ PY
 chown root:wheel "$MNT_R16/usr/local/share/firmware/s8000aop.bin"
 chmod 644 "$MNT_R16/usr/local/share/firmware/s8000aop.bin"
 
-echo "=== [5/7] Integrating iPhone 8 (16.7.16) iPhone UI Layer, Carrier Bundles, Keyboard, Wallpapers & Ringtones ==="
-extract_zip_entry "$IPSW_IP8" "$IP8_OS" "$TMP_WORK/dmgs/ip8_os.dmg" "iPhone 8 RootFS ($IP8_OS)"
+echo "=== [5/7] Integrating ${IP8_LABEL} (16.7.16) iPhone UI Layer, Carrier Bundles, Keyboard, Wallpapers & Ringtones ==="
+extract_zip_entry "$IPSW_IP8" "$IP8_OS" "$TMP_WORK/dmgs/ip8_os.dmg" "${IP8_LABEL} RootFS ($IP8_OS)"
 hdiutil attach -readonly -noverify -noautoopen -nobrowse -mountpoint "$MNT_IP8" "$TMP_WORK/dmgs/ip8_os.dmg" >/dev/null
 if [[ -n "$IP8_SYS" ]]; then
   extract_zip_entry "$IPSW_IP8" "$IP8_SYS" "$TMP_WORK/dmgs/ip8_sys.dmg" "iPhone 8 Cryptex SystemOS ($IP8_SYS)"
@@ -646,7 +762,19 @@ copy_if_exists "$MNT_IP8/Library/Wallpaper/Collections/Collections~iphone.plist"
 copy_if_exists "$MNT_IP8/Library/Wallpaper/Collections/iOS_16~iphone.wallpaperCollection" "$MNT_R16/Library/Wallpaper/Collections/iOS_16~iphone.wallpaperCollection"
 copy_if_exists "$MNT_IP8/Library/Wallpaper/Collections/Clownfish~iphone.wallpaperCollection" "$MNT_R16/Library/Wallpaper/Collections/Clownfish~iphone.wallpaperCollection"
 copy_if_exists "$MNT_IP8/Library/Wallpaper/Collections/Stripe.wallpaperCollection/Wallpapers" "$MNT_R16/Library/Wallpaper/Collections/Stripe.wallpaperCollection/Wallpapers"
-rsync -aqm --ignore-existing --include='*/' --include='*667h*' --include='*568h*' --include='*~iphone*' --exclude='*' \
+if [[ "$TARGET_MODEL" == "n66" ]]; then
+  rsync -aqm --ignore-existing --include='*/' --include='*414w-736h@3x*' --exclude='*' \
+    "$MNT_IP8/Library/Wallpaper/Collections/" "$MNT_R16/Library/Wallpaper/Collections/" >/dev/null 2>&1 || true
+  rsync -aqm --include='*/' --include='*@3x*' --exclude='*' \
+    "$MNT_IP8/System/Library/PrivateFrameworks/MobileIcons.framework/" \
+    "$MNT_R16/System/Library/PrivateFrameworks/MobileIcons.framework/" >/dev/null 2>&1 || true
+  rsync -aqm --include='*@3x.png' --exclude='*' \
+    "$MNT_IP8/System/Library/PrivateFrameworks/Settings/GeneralSettingsUI.framework/" \
+    "$MNT_R16/System/Library/PrivateFrameworks/Settings/GeneralSettingsUI.framework/" >/dev/null 2>&1 || true
+  copy_if_exists "$MNT_IP8/System/Library/PrivateFrameworks/Preferences.framework/iconCache@3x.artwork" \
+                 "$MNT_R16/System/Library/PrivateFrameworks/Preferences.framework/iconCache@3x.artwork"
+fi
+rsync -aqm --ignore-existing --include='*/' --include='*736h*' --include='*667h*' --include='*568h*' --include='*~iphone*' --exclude='*' \
   "$MNT_IP8/System/Library/ProceduralWallpaper/" "$MNT_R16/System/Library/ProceduralWallpaper/" >/dev/null 2>&1 || true
 
 copy_if_exists "$MNT_IP8/Library/Ringtones/Reflection.m4r" "$MNT_R16/Library/Ringtones/Reflection.m4r"
@@ -685,14 +813,14 @@ if [[ -d "$MNT_IP8/System/Library/Health/FeedItemPlugins" && -d "$MNT_IP8_SYS/Sy
     "$MNT_R16/System/Library/PrivateFrameworks/CompanionHealthDaemon.framework" 2>/dev/null || true
 fi
 
-echo "  [*] Syncing iPhone 8 UI assets and Carrier Bundles quietly in background..."
+echo "  [*] Syncing ${IP8_LABEL} UI assets and Carrier Bundles quietly in background..."
 (
-  rsync -aqm --ignore-existing --include='*/' --include='*~iphone*' --include='*667h*' --include='*568h*' --exclude='*' \
+  rsync -aqm --ignore-existing --include='*/' --include='*~iphone*' --include='*736h*' --include='*667h*' --include='*568h*' --exclude='*' \
     "$MNT_IP8/System/Library/PrivateFrameworks/" "$MNT_R16/System/Library/PrivateFrameworks/" >/dev/null 2>&1 || true
 ) &
 RSYNC_PID_PF=$!
 (
-  rsync -aqm --ignore-existing --include='*/' --include='*~iphone*' --include='*667h*' --include='*568h*' --exclude='*' \
+  rsync -aqm --ignore-existing --include='*/' --include='*~iphone*' --include='*736h*' --include='*667h*' --include='*568h*' --exclude='*' \
     "$MNT_IP8/System/Library/Frameworks/" "$MNT_R16/System/Library/Frameworks/" >/dev/null 2>&1 || true
 ) &
 RSYNC_PID_FW=$!
@@ -720,16 +848,19 @@ fi
 echo "  [*] Replacing iPad-only (~ipad) .loctable files & Cellular UI assets with iPhone 8 16.7.16 versions..."
 "$VENV_PY" "$ROOT_DIR/scripts/fix_loctables_iphone.py" "$MNT_IP8" "$MNT_R16"
 
-echo "  [*] Upgrading N71/N71m PosterKit jetsam limits (preserving clean iOS 16.7.16 Carrier Bundle signatures)..."
-"$VENV_PY" - "$MNT_R15" "$MNT_IP8" "$MNT_R16" <<'PY'
+echo "  [*] Upgrading ${MODEL_A}/${MODEL_B} PosterKit jetsam limits (preserving clean iOS 16.7.16 Carrier Bundle signatures)..."
+"$VENV_PY" - "$MNT_R15" "$MNT_IP8" "$MNT_R16" "$MODEL_A" "$MODEL_B" "$JETSAM_DONOR_BASE" <<'PY'
 import os, pathlib, plistlib, sys
 
 m15, mip8, m16 = map(pathlib.Path, sys.argv[1:4])
+model_a, model_b, donor_base = sys.argv[4], sys.argv[5], sys.argv[6]
 
-d20_p = mip8 / "System/Library/LaunchDaemons/com.apple.jetsamproperties.D20.plist"
+d_base_p = mip8 / f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{donor_base}.plist"
+if not d_base_p.is_file():
+    d_base_p = mip8 / "System/Library/LaunchDaemons/com.apple.jetsamproperties.D20.plist"
 j72_p = m16 / "System/Library/LaunchDaemons/com.apple.jetsamproperties.J72t.plist"
-if d20_p.is_file():
-    base_j = plistlib.loads(d20_p.read_bytes())
+if d_base_p.is_file():
+    base_j = plistlib.loads(d_base_p.read_bytes())
     v4_base = base_j.setdefault("Version4", {})
     if j72_p.is_file():
         j72 = plistlib.loads(j72_p.read_bytes()).get("Version4", {})
@@ -739,7 +870,7 @@ if d20_p.is_file():
             for k, v in j_ovr.items():
                 if k not in b_ovr:
                     b_ovr[k] = v
-    for model in ("N71", "N71m"):
+    for model in (model_a, model_b):
         jp = m16 / f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{model}.plist"
         merged = plistlib.loads(plistlib.dumps(base_j, fmt=plistlib.FMT_BINARY))
         v4_m = merged.setdefault("Version4", {})
@@ -758,11 +889,11 @@ if d20_p.is_file():
         jp.write_bytes(plistlib.dumps(merged, fmt=plistlib.FMT_BINARY))
         os.chown(jp, 0, 0)
         os.chmod(jp, 0o644)
-print("[+] Upgraded N71/N71m jetsam plists to iOS 16.7.16 D20+J72t base")
+print(f"[+] Upgraded {model_a}/{model_b} jetsam plists to iOS 16.7.16 {d_base_p.stem.split('.')[-1]}+J72t base")
 PY
 "$VENV_PY" "$ROOT_DIR/scripts/patch_jetsam_stability.py" \
-  "$MNT_R16/System/Library/LaunchDaemons/com.apple.jetsamproperties.N71.plist" \
-  "$MNT_R16/System/Library/LaunchDaemons/com.apple.jetsamproperties.N71m.plist"
+  "$MNT_R16/System/Library/LaunchDaemons/com.apple.jetsamproperties.${MODEL_A}.plist" \
+  "$MNT_R16/System/Library/LaunchDaemons/com.apple.jetsamproperties.${MODEL_B}.plist"
 
 "$VENV_PY" - "$MNT_IP8/System/Library/xpc/launchd.plist" "$TMP_WORK/ip8_poster_appex.plist" <<'PY'
 import plistlib, sys
@@ -911,7 +1042,11 @@ if [[ -f "$MNT_R16/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio" 
   cp -p "$VA_BIN" "$MNT_R16/usr/local/share/backups/VirtualAudio.orig"
   codesign -d --entitlements - --xml "$VA_BIN" > "$TMP_WORK/VirtualAudio.ent.plist" 2>/dev/null || true
   cp -p "$VA_BIN" "$TMP_WORK/VirtualAudio.patched"
-  "$VENV_PY" "$ROOT_DIR/scripts/patch_virtualaudio_vspd.py" "$TMP_WORK/VirtualAudio.patched"
+  if [[ "$TARGET_MODEL" == "n66" ]]; then
+    "$VENV_PY" "$ROOT_DIR/scripts/patch_virtualaudio_vspd.py" --n66-haptics "$TMP_WORK/VirtualAudio.patched"
+  else
+    "$VENV_PY" "$ROOT_DIR/scripts/patch_virtualaudio_vspd.py" "$TMP_WORK/VirtualAudio.patched"
+  fi
   if [[ -s "$TMP_WORK/VirtualAudio.ent.plist" ]]; then
     codesign -f -s - --pagesize 4096 -i "com.apple.audio.CoreAudio.VirtualAudio" --entitlements "$TMP_WORK/VirtualAudio.ent.plist" "$TMP_WORK/VirtualAudio.patched"
   else
@@ -964,6 +1099,26 @@ if [[ -f "$MNT_R16/usr/libexec/watchdogd" ]]; then
   mv "$TMP_WORK/watchdogd.patched" "$MNT_R16/usr/libexec/watchdogd"
   chown root:wheel "$MNT_R16/usr/libexec/watchdogd"
   chmod 755 "$MNT_R16/usr/libexec/watchdogd"
+fi
+
+if [[ "$TARGET_MODEL" == "n66" ]]; then
+  CLM_BIN="$MNT_R16/System/Library/DataClassMigrators/CoreLocationMigrator.migrator/CoreLocationMigrator"
+  if [[ -f "$CLM_BIN" ]]; then
+    echo "  [*] Patching CoreLocationMigrator (CLCompassDatabaseSilo deadlock fix for n66)..."
+    cp -p "$CLM_BIN" "$MNT_R16/usr/local/share/backups/CoreLocationMigrator.orig"
+    codesign -d --entitlements - --xml "$CLM_BIN" > "$TMP_WORK/CoreLocationMigrator.ent.plist" 2>/dev/null || true
+    cp -p "$CLM_BIN" "$TMP_WORK/CoreLocationMigrator.patched"
+    "$VENV_PY" "$ROOT_DIR/scripts/patch_clmigrator_n66.py" "$TMP_WORK/CoreLocationMigrator.patched"
+    if [[ -s "$TMP_WORK/CoreLocationMigrator.ent.plist" ]]; then
+      codesign -f -s - --pagesize 4096 -i "com.apple.locationd.migrator" --entitlements "$TMP_WORK/CoreLocationMigrator.ent.plist" "$TMP_WORK/CoreLocationMigrator.patched"
+    else
+      codesign -f -s - --pagesize 4096 -i "com.apple.locationd.migrator" "$TMP_WORK/CoreLocationMigrator.patched"
+    fi
+    rm -f "$CLM_BIN"
+    mv "$TMP_WORK/CoreLocationMigrator.patched" "$CLM_BIN"
+    chown root:wheel "$CLM_BIN"
+    chmod 755 "$CLM_BIN"
+  fi
 fi
 
 echo "  [*] Keeping stock Apple-signed mobileactivationd untouched (official Albert + Mav13 activation)"
@@ -1182,7 +1337,7 @@ done
 
 echo "=== [7/7] Detaching, Converting to UDZO DMG & Running asr imagescan ==="
 detach_mount_retry "$MNT_R16"
-OUT_DMG="$HYBRID_DIR/098-68805-067.dmg"
+OUT_DMG="$HYBRID_DIR/$OS_DMG_NAME"
 rm -f "$OUT_DMG"
 echo "  [*] Compressing Hybrid RootFS to UDZO DMG (writing to $OUT_DMG)..."
 hdiutil convert "$SPARSE" -format UDZO -o "$OUT_DMG"

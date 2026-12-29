@@ -73,11 +73,40 @@ def patch_virtualaudio_vspd(path: Path) -> bool:
     return True
 
 
+N66_HAPTICS_OFFSET = 0x4992BC
+N66_HAPTICS_ORIG = 0x7F697F7F
+N66_HAPTICS_PATCH = 0x7F697F69
+
+
+def patch_virtualaudio_n66_haptics(path: Path) -> bool:
+    """Apply the 20H392 enum-108 actuator-table fix for iPhone 6s Plus (N66) Taptic Engine."""
+    if not path.is_file():
+        raise FileNotFoundError(f"VirtualAudio binary not found: {path}")
+    data = bytearray(path.read_bytes())
+    if len(data) < N66_HAPTICS_OFFSET + 4:
+        print(f"[!] VirtualAudio too small for N66 haptics patch (0x{N66_HAPTICS_OFFSET:x}); skipping.")
+        return False
+    cur = struct.unpack_from("<I", data, N66_HAPTICS_OFFSET)[0]
+    if cur == N66_HAPTICS_PATCH:
+        print(f"[+] VirtualAudio already patched for N66 haptics (0x{N66_HAPTICS_OFFSET:x}): {path}")
+        return False
+    if cur != N66_HAPTICS_ORIG:
+        print(f"[!] VirtualAudio N66 haptics word mismatch at 0x{N66_HAPTICS_OFFSET:x} (got 0x{cur:08x}, expected 0x{N66_HAPTICS_ORIG:08x}); skipping.")
+        return False
+    struct.pack_into("<I", data, N66_HAPTICS_OFFSET, N66_HAPTICS_PATCH)
+    path.write_bytes(data)
+    print(f"[+] Patched VirtualAudio for N66 haptics (0x{N66_HAPTICS_OFFSET:x}: 0x{N66_HAPTICS_ORIG:08x} -> 0x{N66_HAPTICS_PATCH:08x}): {path}")
+    return True
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("virtualaudio", type=Path, help="Path to VirtualAudio.plugin/VirtualAudio")
+    ap.add_argument("--n66-haptics", action="store_true", help="Also apply 20H392 N66 Taptic Engine table patch (enum 108)")
     args = ap.parse_args()
     patch_virtualaudio_vspd(args.virtualaudio)
+    if args.n66_haptics:
+        patch_virtualaudio_n66_haptics(args.virtualaudio)
     return 0
 
 

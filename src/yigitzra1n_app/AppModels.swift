@@ -225,6 +225,37 @@ struct HardwareTelemetry: Codable, Equatable {
     }
 }
 
+struct SSHSecurityStatus: Codable, Equatable {
+    var wifiEnabled: Bool
+    var defaultRootPassword: Bool
+    var isKeyOnly: Bool
+
+    init(wifiEnabled: Bool, defaultRootPassword: Bool, isKeyOnly: Bool) {
+        self.wifiEnabled = wifiEnabled
+        self.defaultRootPassword = defaultRootPassword
+        self.isKeyOnly = isKeyOnly
+    }
+
+    private static func flexBool(_ c: KeyedDecodingContainer<CodingKeys>, _ k: CodingKeys, default def: Bool) -> Bool {
+        if let b = try? c.decode(Bool.self, forKey: k) { return b }
+        if let i = try? c.decode(Int.self, forKey: k) { return i != 0 }
+        return def
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        wifiEnabled = Self.flexBool(c, .wifiEnabled, default: false)
+        defaultRootPassword = Self.flexBool(c, .defaultRootPassword, default: false)
+        isKeyOnly = Self.flexBool(c, .isKeyOnly, default: false)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case wifiEnabled = "wifi_enabled"
+        case defaultRootPassword = "default_root_password"
+        case isKeyOnly = "is_key_only"
+    }
+}
+
 struct DeviceStatus: Codable {
     var ok: Bool
     var rootOk: Bool
@@ -242,6 +273,7 @@ struct DeviceStatus: Codable {
     var hasSim: Bool?
     var jbRemoved: Bool?
     var jbStashReady: Bool?
+    var ssh: SSHSecurityStatus?
 
     var deviceDisplayName: String {
         let b = board.lowercased()
@@ -289,6 +321,7 @@ struct DeviceStatus: Codable {
         hasSim = Self.flexOptBool(c, .hasSim)
         jbRemoved = Self.flexOptBool(c, .jbRemoved)
         jbStashReady = Self.flexOptBool(c, .jbStashReady)
+        ssh = try? c.decode(SSHSecurityStatus.self, forKey: .ssh)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -308,6 +341,7 @@ struct DeviceStatus: Codable {
         case hasSim = "has_sim"
         case jbRemoved = "jb_removed"
         case jbStashReady = "jb_stash_ready"
+        case ssh
     }
 }
 

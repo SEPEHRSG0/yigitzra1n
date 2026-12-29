@@ -74,11 +74,21 @@ static NSString *prepareWorkspaceAndInstall(void) {
 
     NSString *instVer = [NSString stringWithContentsOfFile:[appSup stringByAppendingPathComponent:@"VERSION"] encoding:NSUTF8StringEncoding error:nil];
     NSString *payVer = [NSString stringWithContentsOfFile:[payloadDir stringByAppendingPathComponent:@"VERSION"] encoding:NSUTF8StringEncoding error:nil];
-    BOOL installedIsNewer = (instVer.length > 0 && payVer.length > 0 &&
-                             [fm fileExistsAtPath:installedScript] &&
-                             compareVersionStr(instVer, payVer) != NSOrderedAscending);
+    NSComparisonResult verCmp = (instVer.length > 0 && payVer.length > 0)
+        ? compareVersionStr(instVer, payVer)
+        : NSOrderedAscending;
+    BOOL payloadNewerSameVer = NO;
+    if (verCmp == NSOrderedSame) {
+        NSDate *payDate = [[fm attributesOfItemAtPath:[resolvedBundle stringByAppendingPathComponent:@"Contents/Info.plist"] error:nil] fileModificationDate];
+        NSDate *instDate = [[fm attributesOfItemAtPath:[installedApp stringByAppendingPathComponent:@"Contents/Info.plist"] error:nil] fileModificationDate];
+        if (payDate && (!instDate || [payDate compare:instDate] == NSOrderedDescending)) {
+            payloadNewerSameVer = YES;
+        }
+    }
+    BOOL skipSync = ([fm fileExistsAtPath:installedScript] &&
+                     (verCmp == NSOrderedDescending || (verCmp == NSOrderedSame && !payloadNewerSameVer)));
 
-    if (!runningFromInstalled && !installedIsNewer && [fm fileExistsAtPath:[payloadDir stringByAppendingPathComponent:@"yigitzra1n.sh"]]) {
+    if (!runningFromInstalled && !skipSync && [fm fileExistsAtPath:[payloadDir stringByAppendingPathComponent:@"yigitzra1n.sh"]]) {
         [fm createDirectoryAtPath:appSup withIntermediateDirectories:YES attributes:nil error:nil];
         NSArray<NSString *> *items = @[
             @"yigitzra1n.sh", @"VERSION", @"LICENSE", @"README.md",

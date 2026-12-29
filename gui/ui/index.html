@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
+  <meta name="description" content="yigitzra1n desktop utility for tethered iOS 16.7.16 and iOS 18.7.12 installation, DFU guidance, and device maintenance.">
   <title>yigitzra1n</title>
   <link rel="stylesheet" href="/assets/style.css">
 </head>
@@ -21,7 +22,7 @@
           </div>
         </div>
         <div class="sb-meta mono">
-          <span id="app-ver">v5.3.3</span>
+          <span id="app-ver">v6.0.0</span>
           <span id="app-plat"></span>
         </div>
       </div>
@@ -31,8 +32,11 @@
         <select id="target-select" class="sb-select" aria-label="Target device">
           <option value="auto">Auto (USB)</option>
           <option value="n71_ios16">iPhone 6s (iOS 16.7.16)</option>
-          <option value="d111_ios18">iPhone 7 Plus (iOS 18.7.12)</option>
-          <option value="d101_ios18">iPhone 7 (iOS 18.7.12, Exp.)</option>
+          <option value="n66_ios16">iPhone 6s Plus (iOS 16.7.16)</option>
+          <option value="d111_ios18">iPhone 7 Plus · Intel (iOS 18.7.12)</option>
+          <option value="d101_ios18">iPhone 7 · Intel (Experimental)</option>
+          <option value="d11_ios18">iPhone 7 Plus · Qualcomm (Experimental)</option>
+          <option value="d10_ios18">iPhone 7 · Qualcomm (Experimental)</option>
         </select>
         <div class="sb-dev mono" id="dev-status" data-state="disconnected">No device</div>
       </div>
@@ -110,76 +114,107 @@
           </div>
         </div>
         <section id="tab-main" class="pane">
-          <div class="main-hero">
-            <img class="phone-img" id="main-phone-img" src="/assets/iphone6s.png" alt="iPhone 6s" width="84" height="172" fetchpriority="high">
-            <div class="hero-copy">
-              <h1 class="page-title" id="hero-device-title">iPhone 6s</h1>
-              <div class="hero-sub mono" id="hero-ios-ver">iOS 16.7.16</div>
-              <div class="step-track mono" id="workflow-guide" aria-live="polite">
-                <span class="step-node" id="gstep-1" data-state="next">1 Prepare</span>
-                <span class="step-sep">/</span>
-                <span class="step-node" id="gstep-2" data-state="idle">2 Install</span>
-                <span class="step-sep">/</span>
-                <span class="step-node" id="gstep-3" data-state="idle">3 Boot</span>
+          <div class="main-top">
+            <div class="main-hero">
+              <img class="phone-img" id="main-phone-img" src="/assets/iphone6s.png" alt="iPhone 6s" width="84" height="172" fetchpriority="high">
+              <div class="hero-copy">
+                <h1 class="page-title" id="hero-device-title">iPhone 6s</h1>
+                <div class="hero-sub mono" id="hero-ios-ver">iOS 16.7.16</div>
+                <div class="step-track mono" id="workflow-guide" aria-live="polite">
+                  <span class="step-node" id="gstep-1" data-state="next">1 Prepare</span>
+                  <span class="step-sep">/</span>
+                  <span class="step-node" id="gstep-2" data-state="idle">2 Install</span>
+                  <span class="step-sep">/</span>
+                  <span class="step-node" id="gstep-3" data-state="idle">3 Boot</span>
+                </div>
+                <div class="guide-hint visually-hidden" id="guide-hint"></div>
               </div>
-              <div class="guide-hint visually-hidden" id="guide-hint"></div>
+              <button type="button" class="hero-site-link mono" id="btn-open-site" aria-label="Open yigitzra1n.com">
+                <span>yigitzra1n.com</span>
+                <span aria-hidden="true">↗</span>
+              </button>
             </div>
-            <button type="button" class="hero-site-link mono" id="btn-open-site" aria-label="Open yigitzra1n.com">
-              <span>yigitzra1n.com</span>
-              <span aria-hidden="true">↗</span>
-            </button>
+
+            <div class="aux-bar">
+              <button type="button" class="btn btn-util" data-run="doctor">Doctor</button>
+              <button type="button" class="btn btn-util" data-run="install-app">Install App</button>
+              <button type="button" class="btn btn-util" id="btn-ssh-rd" data-run="ssh-ramdisk">SSH RamDisk</button>
+              <button type="button" class="btn btn-util" data-run="update">Update</button>
+              <button type="button" class="btn btn-util btn-danger aux-end" id="btn-uninstall">Uninstall</button>
+            </div>
           </div>
 
           <div class="action-list">
             <div class="action-row" id="row-prepare">
-              <div class="action-meta">
-                <strong>Prepare</strong>
-                <span class="state-label mono" id="badge-prepare" data-state="next">Next</span>
-                <span class="visually-hidden" id="desc-prepare"></span>
+              <div class="action-lead">
+                <span class="action-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+                </span>
+                <div class="action-body">
+                  <div class="action-meta">
+                    <strong>Prepare</strong>
+                    <span class="state-label mono" id="badge-prepare" data-state="next">Next</span>
+                  </div>
+                  <div class="action-desc" id="desc-prepare">Download firmware assets and build iOS 16.7.16 images.</div>
+                </div>
               </div>
-              <button type="button" class="btn btn-accent" id="btn-prepare" data-run="prepare">Prepare</button>
+              <button type="button" class="btn btn-action btn-accent" id="btn-prepare" data-run="prepare">Prepare</button>
             </div>
 
             <div class="action-row" id="row-install">
-              <div class="action-meta">
-                <strong>Install</strong>
-                <span class="state-label mono" id="badge-install" data-state="idle">Step 2</span>
-                <span class="visually-hidden" id="desc-install"></span>
+              <div class="action-lead">
+                <span class="action-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+                </span>
+                <div class="action-body">
+                  <div class="action-meta">
+                    <strong>Install</strong>
+                    <span class="state-label mono" id="badge-install" data-state="idle">Step 2</span>
+                  </div>
+                  <div class="action-desc" id="desc-install">Install over DFU and save the boot block. Requires stock iOS 15.8.8.</div>
+                </div>
               </div>
-              <button type="button" class="btn" id="btn-install" data-run="install">Install</button>
+              <button type="button" class="btn btn-action" id="btn-install" data-run="install">Install</button>
             </div>
 
             <div class="action-row" id="row-boot">
-              <div class="action-meta">
-                <strong>Boot</strong>
-                <span class="state-label mono" id="badge-boot" data-state="idle">Step 3</span>
-                <div class="inline-opts">
-                  <label class="chk"><input type="checkbox" id="opt-verbose"> Verbose (-v)</label>
-                  <label class="chk" id="opt-ssv-wrap"><input type="checkbox" id="opt-ssv"> Sealed SSV</label>
+              <div class="action-lead">
+                <span class="action-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
+                </span>
+                <div class="action-body">
+                  <div class="action-meta">
+                    <strong>Boot</strong>
+                    <span class="state-label mono" id="badge-boot" data-state="idle">Step 3</span>
+                    <div class="inline-opts">
+                      <label class="chk"><input type="checkbox" id="opt-verbose"> Verbose (-v)</label>
+                      <label class="chk" id="opt-ssv-wrap"><input type="checkbox" id="opt-ssv"> Sealed SSV</label>
+                    </div>
+                  </div>
+                  <div class="action-desc" id="desc-boot">Tethered boot the device into the installed iOS build.</div>
                 </div>
-                <span class="visually-hidden" id="desc-boot"></span>
               </div>
-              <button type="button" class="btn" id="btn-boot" data-run="boot">Boot</button>
+              <button type="button" class="btn btn-action" id="btn-boot" data-run="boot">Boot</button>
             </div>
 
             <div class="action-row" id="row-patch">
-              <div class="action-meta">
-                <strong>Patch</strong>
-                <div class="inline-opts">
-                  <label class="chk"><input type="checkbox" id="opt-rebuild"> Force rebuild</label>
-                  <label class="chk"><input type="checkbox" id="opt-restore"> Restore backups</label>
+              <div class="action-lead">
+                <span class="action-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z"/></svg>
+                </span>
+                <div class="action-body">
+                  <div class="action-meta">
+                    <strong>Patch</strong>
+                    <div class="inline-opts">
+                      <label class="chk"><input type="checkbox" id="opt-rebuild"> Force rebuild</label>
+                      <label class="chk"><input type="checkbox" id="opt-restore"> Restore backups</label>
+                    </div>
+                  </div>
+                  <div class="action-desc" id="desc-patch">Apply kernel, DeviceTree, and system fixes over USB SSH.</div>
                 </div>
               </div>
-              <button type="button" class="btn" data-run="patch">Patch</button>
+              <button type="button" class="btn btn-action" data-run="patch">Patch</button>
             </div>
-          </div>
-
-          <div class="aux-bar">
-            <button type="button" class="btn btn-quiet" data-run="doctor">Doctor</button>
-            <button type="button" class="btn btn-quiet" data-run="install-app">Install App</button>
-            <button type="button" class="btn btn-quiet" id="btn-ssh-rd" data-run="ssh-ramdisk">SSH RamDisk</button>
-            <button type="button" class="btn btn-quiet" data-run="update">Update</button>
-            <button type="button" class="btn btn-quiet btn-danger aux-end" id="btn-uninstall">Uninstall</button>
           </div>
         </section>
 
@@ -192,11 +227,11 @@
             </div>
 
             <div class="dfu-info">
+              <h2 class="section-title" id="dfu-step-title">Enter DFU Mode</h2>
               <div class="dfu-meta mono">
                 <span id="dfu-live-mode">No device</span>
                 <span id="dfu-sync-state" class="muted">Manual mode</span>
               </div>
-              <h2 class="section-title" id="dfu-step-title">Enter DFU Mode</h2>
               <p id="dfu-step-desc" class="dfu-desc muted">Hold POWER + HOME for 4s, then release POWER and hold HOME for 10s.</p>
               <div class="dfu-meter">
                 <span class="dfu-sec mono" id="dfu-countdown">--</span>

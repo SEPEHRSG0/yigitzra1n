@@ -188,6 +188,7 @@ struct PosterBoardStatus: Codable, Equatable {
 
 struct HardwareTelemetry: Codable, Equatable {
     var bbvoiceActive: Bool?
+    var bbvoiceStatus: String?
     var vpfixActive: Bool?
     var siriMicActive: Bool?
     var jetsamTuned: Bool?
@@ -209,6 +210,7 @@ struct HardwareTelemetry: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case bbvoiceActive = "bbvoice_active"
+        case bbvoiceStatus = "bbvoice_status"
         case vpfixActive = "vpfix_active"
         case siriMicActive = "siri_mic_active"
         case jetsamTuned = "jetsam_tuned"

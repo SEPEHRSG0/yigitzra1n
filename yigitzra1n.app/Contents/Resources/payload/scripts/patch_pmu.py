@@ -21,6 +21,7 @@ from inject_dylib import inject_dylib
 from gen_vpv4_d20_tunings import generate_d20_tunings
 from patch_jetsam_stability import patch_jetsam_file
 from patch_virtualaudio_vspd import patch_virtualaudio_vspd
+from verify_macho_sig import parse_macho_cs_info, verify_signed_macho
 
 WIFI_ORIG_CBZ = (0x1DB1C94, bytes.fromhex("800000b4"))
 WIFI_ORIG_LDR = (0x1DB1D98, bytes.fromhex("680240f9084140f9"))
@@ -44,7 +45,7 @@ POSTERBOARD_BID = "com.apple.PosterBoard"
 COMMCENTER_BIN = "/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter"
 COMMCENTER_BAK = "/usr/local/share/backups/CommCenter.orig"
 BBVOICE_DYLIB = "/usr/lib/libn71m_bbvoice.dylib"
-COMMCENTER_BID = "com.apple.commcenter"
+COMMCENTER_BID = "com.apple.coretelephony"
 
 MEDIASERVERD_BIN = "/usr/sbin/mediaserverd"
 MEDIASERVERD_BAK = "/usr/local/share/backups/mediaserverd.orig"
@@ -67,7 +68,7 @@ PATCH_VERSIONS: dict[str, str] = {
     "adhoc_sign_fix": "1.0",
     "sn2400_charger": "12.0",
     "health_support": "1.2",
-    "bbvoice_fix": "1.0",
+    "bbvoice_fix": "1.1",
     "vp_audio_fix": "1.0",
     "siri_mic_fix": "1.0",
     "jetsam_stability": "1.0",
@@ -89,7 +90,6 @@ ADHOC_SIGN_TARGETS: tuple[tuple[str, str], ...] = (
     ("/System/Library/PrivateFrameworks/PhotosUIPrivate.framework/PlugIns/PhotosPosterProvider.appex/PhotosPosterProvider", "com.apple.PhotosUIPrivate.PhotosPosterProvider"),
     ("/Applications/PosterBoard.app/PosterBoard", "com.apple.PosterBoard"),
     ("/System/Library/CoreServices/SpringBoard.app/SpringBoard", "com.apple.springboard"),
-    ("/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter", "com.apple.commcenter"),
     ("/usr/sbin/mediaserverd", "com.apple.mediaserverd"),
     ("/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio", "com.apple.audio.CoreAudio.VirtualAudio"),
     ("/usr/libexec/backboardd", "com.apple.backboardd"),
@@ -160,6 +160,13 @@ def build_initial_manifest(root_dir: Path) -> dict:
     }
     if "pmu_kernel_dt" in patches:
         patches["pmu_kernel_dt"] = {"version": "0.0.0", "updated_at": now_iso}
+    if "bbvoice_fix" in patches:
+        patches["bbvoice_fix"]["status"] = "installed_unverified"
+        patches["bbvoice_fix"]["commcenter_id"] = COMMCENTER_BID
+        patches["bbvoice_fix"]["entitlements_verified"] = True
+        bb_local = root_dir / "build/bin/libn71m_bbvoice.dylib"
+        if bb_local.is_file():
+            patches["bbvoice_fix"]["binary_sha256"] = sha256_bytes(bb_local.read_bytes())
     return {
         "schema": 1,
         "yigitzra1n_version": read_tool_version(root_dir),
@@ -743,13 +750,23 @@ def write_patch_manifest_ssh(host: str, pw: str, opts: list[str], manifest: dict
     if r.returncode != 0:
         raise RuntimeError(f"Failed writing {PATCH_MANIFEST_REMOTE}: {r.stderr.strip()}")
 
-def _sign_injected_macho(root_dir: Path, orig_bin: Path, patched_bin: Path, bundle_id: str, td: Path) -> None:
+def _sign_injected_macho(
+    root_dir: Path,
+    orig_bin: Path,
+    patched_bin: Path,
+    bundle_id: str,
+    td: Path,
+    *,
+    require_entitlements: bool = False,
+) -> None:
     ent_file = td / "ent.plist"
     if os.uname().sysname == "Darwin":
         ent_r = subprocess.run(
             ["codesign", "-d", "--entitlements", "-", "--xml", str(orig_bin)],
             capture_output=True,
         )
+        if require_entitlements and (ent_r.returncode != 0 or b"<plist" not in ent_r.stdout):
+            raise RuntimeError(f"Failed extracting required XML entitlements from {orig_bin}")
         cs_cmd = ["codesign", "-f", "-s", "-", "--pagesize", "4096", "-i", bundle_id]
         if ent_r.stdout.strip():
             ent_file.write_bytes(ent_r.stdout)
@@ -763,6 +780,8 @@ def _sign_injected_macho(root_dir: Path, orig_bin: Path, patched_bin: Path, bund
             shutil.which("ldid") or "ldid",
         )
         ent_r = subprocess.run([ldid_bin, "-e", str(orig_bin)], capture_output=True)
+        if require_entitlements and (ent_r.returncode != 0 or b"<plist" not in ent_r.stdout):
+            raise RuntimeError(f"Failed extracting required XML entitlements from {orig_bin}")
         cs_cmd = [ldid_bin, "-Cadhoc", f"-I{bundle_id}"]
         if ent_r.returncode == 0 and b"<plist" in ent_r.stdout:
             ent_file.write_bytes(ent_r.stdout)
@@ -771,51 +790,20 @@ def _sign_injected_macho(root_dir: Path, orig_bin: Path, patched_bin: Path, bund
             cs_cmd.append("-S")
         cs_cmd.extend(["-Hsha256", str(patched_bin)])
         subprocess.run(cs_cmd, check=True)
+    verify_signed_macho(
+        patched_bin,
+        bundle_id,
+        orig_path=orig_bin,
+        require_entitlements=require_entitlements,
+        require_adhoc=True,
+    )
 
 
 def _parse_macho_cs_info(data: bytes) -> tuple[int | None, str, bytes] | None:
-    if len(data) < 32 or struct.unpack_from("<I", data, 0)[0] != 0xFEEDFACF:
+    info = parse_macho_cs_info(data)
+    if info is None:
         return None
-    ncmds = struct.unpack_from("<I", data, 16)[0]
-    off = 32
-    cs_off = cs_sz = 0
-    for _ in range(ncmds):
-        if off + 8 > len(data):
-            return None
-        cmd, cmdsize = struct.unpack_from("<II", data, off)
-        if cmdsize < 8:
-            return None
-        if cmd == 0x1D:
-            cs_off, cs_sz = struct.unpack_from("<II", data, off + 8)
-            break
-        off += cmdsize
-    if not cs_off or cs_off + 12 > len(data):
-        return None
-    sb_magic, _sb_len, count = struct.unpack_from(">III", data, cs_off)
-    if sb_magic != 0xFADE0CC0:
-        return None
-    flags: int | None = None
-    ident = ""
-    ent_xml = b""
-    for i in range(count):
-        ioff = cs_off + 12 + i * 8
-        if ioff + 8 > len(data):
-            break
-        stype, soff = struct.unpack_from(">II", data, ioff)
-        boff = cs_off + soff
-        if boff + 8 > len(data):
-            continue
-        bmagic, blen = struct.unpack_from(">II", data, boff)
-        if stype == 0 and boff + 24 <= len(data):
-            flags = struct.unpack_from(">I", data, boff + 12)[0]
-            ident_off = struct.unpack_from(">I", data, boff + 20)[0]
-            if ident_off and boff + ident_off < len(data):
-                z = data.find(b"\x00", boff + ident_off)
-                if z > boff + ident_off:
-                    ident = data[boff + ident_off : z].decode("utf-8", "ignore")
-        elif stype == 5 and bmagic == 0xFADE7171 and boff + blen <= len(data):
-            ent_xml = data[boff + 8 : boff + blen]
-    return flags, ident, ent_xml
+    return info["flags"], str(info["identifier"]), bytes(info["ent_xml_raw"])
 
 
 def _sign_adhoc_file(root_dir: Path, target_bin: Path, bundle_id: str, ent_xml: bytes, td: Path) -> None:
@@ -1122,7 +1110,109 @@ def apply_notes_fix_ssh(
         return f"Patched {patched_cnt}/{len(bins)} MobileNotes binary(s) with weak libn71m_notesfix.dylib"
     return f"All {len(bins)} MobileNotes binary(s) already weak-injected with libn71m_notesfix.dylib"
 
-def is_bbvoice_fix_installed_ssh(host: str, pw: str, opts: list[str]) -> bool:
+def _inspect_remote_carrier_trees_ssh(host: str, pw: str, opts: list[str]) -> dict[str, object]:
+    cmd = (
+        'CB="/System/Library/Carrier Bundles/iPhone"; '
+        'CN="/System/Library/CountryBundles/iPhone"; '
+        'CB_TYPE=missing; [ -L "$CB" ] && CB_TYPE=symlink || { [ -d "$CB" ] && CB_TYPE=dir; }; '
+        'CN_TYPE=missing; [ -L "$CN" ] && CN_TYPE=symlink || { [ -d "$CN" ] && CN_TYPE=dir; }; '
+        'CN_TGT=""; [ -L "$CN" ] && CN_TGT=$(readlink "$CN" 2>/dev/null || true); '
+        'CB_N=0; [ "$CB_TYPE" = dir ] && CB_N=$(find "$CB" -maxdepth 3 -type f '
+        '  \\( -name "overrides_N66*" -o -name "overrides_n66*" -o -name "overrides_N71*" -o -name "overrides_n71*" \\) '
+        '  2>/dev/null | wc -l | tr -d " "); '
+        'CN_N=0; [ "$CN_TYPE" = dir ] && CN_N=$(find "$CN" -maxdepth 3 -type f '
+        '  \\( -name "overrides_N66*" -o -name "overrides_n66*" -o -name "overrides_N71*" -o -name "overrides_n71*" \\) '
+        '  2>/dev/null | wc -l | tr -d " "); '
+        'echo "CB_TYPE=$CB_TYPE CB_N=$CB_N CN_TYPE=$CN_TYPE CN_N=$CN_N CN_TGT=$CN_TGT"'
+    )
+    r = ssh_run(host, pw, opts, cmd, timeout=20)
+    out = r.stdout.strip()
+    def _val(key: str, default: str = "") -> str:
+        m = re.search(rf"\b{key}=([^\s]*)", out)
+        return m.group(1) if m else default
+    cb_type = _val("CB_TYPE", "unknown")
+    cn_type = _val("CN_TYPE", "unknown")
+    cn_tgt = _val("CN_TGT", "")
+    cb_n = int(_val("CB_N", "0") or 0)
+    cn_n = int(_val("CN_N", "0") or 0)
+    if cb_type != "dir" or cn_type != "dir":
+        status = f"invalid(cb={cb_type},cn={cn_type}{'->' + cn_tgt if cn_tgt else ''})"
+    elif cb_n > 0:
+        status = f"needs_review(carrier_n_overrides={cb_n})"
+    else:
+        status = "ok_clean_donor_shape"
+    return {
+        "carrier_tree_status": status,
+        "carrier_n_overrides": cb_n,
+        "country_n_overrides": cn_n,
+    }
+
+
+def _is_clean_stock_commcenter(data: bytes) -> bool:
+    """Best-effort structural provenance check for stock 20H392 CommCenter.
+
+    NOTE: Without a pinned Apple CDHash manifest, this checks load commands,
+    signing ID, XML/DER entitlement structure, and coretelephony/CommCenter markers.
+    """
+    if len(data) < 32 or struct.unpack_from("<I", data, 0)[0] != 0xFEEDFACF:
+        return False
+    ncmds, sizeofcmds = struct.unpack_from("<II", data, 16)
+    cmds_end = 32 + sizeofcmds
+    if sizeofcmds < 8 or cmds_end > len(data):
+        return False
+    if b"libn71m_bbvoice" in data[32:cmds_end]:
+        return False
+    info = parse_macho_cs_info(data)
+    if info is None:
+        return False
+    ent = info["ent_plist"]
+    if not isinstance(ent, dict):
+        return False
+    app_id = ent.get("application-identifier")
+    profiles = ent.get("seatbelt-profiles")
+    return (
+        info["identifier"] == COMMCENTER_BID
+        and bool(info["ent_xml_raw"])
+        and bool(info["has_der_ent"])
+        and app_id == COMMCENTER_BID
+        and isinstance(profiles, list)
+        and "CommCenter" in profiles
+    )
+
+
+def _remote_file_sha256_ssh(host: str, pw: str, opts: list[str], remote_path: str) -> str:
+    r = ssh_run(
+        host,
+        pw,
+        opts,
+        f'OUT=""; '
+        f'if command -v sha256sum >/dev/null 2>&1; then OUT=$(sha256sum "{remote_path}" 2>/dev/null || true); '
+        f'elif command -v shasum >/dev/null 2>&1; then OUT=$(shasum -a 256 "{remote_path}" 2>/dev/null || true); '
+        f'fi; '
+        f'set -- $OUT; echo "${{1:-}}"',
+        timeout=15,
+    )
+    val = r.stdout.strip().lower()
+    return val if re.fullmatch(r"[0-9a-f]{64}", val) else ""
+
+
+def is_bbvoice_fix_installed_ssh(
+    host: str,
+    pw: str,
+    opts: list[str],
+    manifest: dict | None = None,
+    local_dylib: Path | None = None,
+) -> bool:
+    if manifest is None or local_dylib is None or not local_dylib.is_file():
+        return False
+    entry = (manifest.get("patches") or {}).get("bbvoice_fix")
+    if not isinstance(entry, dict):
+        return False
+    if entry.get("commcenter_id") != COMMCENTER_BID or entry.get("entitlements_verified") is not True:
+        return False
+    want_sha = sha256_bytes(local_dylib.read_bytes())
+    if entry.get("binary_sha256") != want_sha:
+        return False
     r = ssh_run(
         host,
         pw,
@@ -1131,25 +1221,21 @@ def is_bbvoice_fix_installed_ssh(host: str, pw: str, opts: list[str]) -> bool:
         f'grep -ao "libn71m_bbvoice.dylib" "{COMMCENTER_BIN}" 2>/dev/null | head -n 1 | grep -q "libn71m_bbvoice.dylib"',
         timeout=15,
     )
-    return r.returncode == 0
+    if r.returncode != 0:
+        return False
+    remote_sha = _remote_file_sha256_ssh(host, pw, opts, BBVOICE_DYLIB)
+    if not remote_sha or remote_sha != want_sha:
+        return False
+    return True
 
 
 def apply_bbvoice_fix_ssh(
     host: str, pw: str, opts: list[str], root_dir: Path, dylib_path: Path
-) -> str:
+) -> tuple[str, dict[str, object]]:
     if not dylib_path.is_file():
         raise RuntimeError(f"Missing baseband voice/LTE fix dylib: {dylib_path}")
+    dylib_sha = sha256_bytes(dylib_path.read_bytes())
     ssh_run(host, pw, opts, "mount -uw / 2>/dev/null || true; mkdir -p /usr/lib /usr/local/share/backups", timeout=20)
-    scp_put(host, pw, opts, dylib_path, f"{BBVOICE_DYLIB}.new")
-    r_lib = ssh_run(
-        host,
-        pw,
-        opts,
-        f'chmod 755 "{BBVOICE_DYLIB}.new" && chown 0:0 "{BBVOICE_DYLIB}.new" && mv -f "{BBVOICE_DYLIB}.new" "{BBVOICE_DYLIB}"',
-        timeout=20,
-    )
-    if r_lib.returncode != 0:
-        raise RuntimeError(f"Failed installing {BBVOICE_DYLIB}: {r_lib.stderr.strip()}")
 
     r_ref = ssh_run(
         host,
@@ -1161,55 +1247,132 @@ def apply_bbvoice_fix_ssh(
     refs = r_ref.stdout
     needs_inject = ("libn71m_bbvoice.dylib" not in refs) or ("libn71m_bbvoice_test.dylib" in refs)
     injected = False
-    if needs_inject:
-        ssh_run(
-            host,
-            pw,
-            opts,
-            f'[ -f "{COMMCENTER_BAK}" ] || cp -p "{COMMCENTER_BIN}" "{COMMCENTER_BAK}"',
-            timeout=20,
+    resigned = False
+    actual_cc_id = ""
+    with tempfile.TemporaryDirectory(prefix="yg_bbv_") as td_s:
+        td = Path(td_s)
+        cur_bin = td / "CommCenter.cur"
+        scp_get(host, pw, opts, COMMCENTER_BIN, cur_bin)
+        cur_bytes = cur_bin.read_bytes()
+        cur_info = parse_macho_cs_info(cur_bytes)
+        if cur_info is None:
+            raise RuntimeError("Could not parse CommCenter code signature (malformed or missing)")
+        actual_cc_id = str(cur_info["identifier"])
+        needs_resign = (
+            actual_cc_id != COMMCENTER_BID
+            or not cur_info["adhoc"]
+            or not cur_info["ent_xml_raw"]
+            or not isinstance(cur_info["ent_plist"], dict)
+            or not cur_info["has_der_ent"]
         )
-        with tempfile.TemporaryDirectory(prefix="yg_bbv_") as td_s:
-            td = Path(td_s)
+
+        # Validate backup and sign replacement BEFORE mutating live dylib or CommCenter.
+        bin_out: Path | None = None
+        create_backup_from_live = False
+        if needs_inject or needs_resign:
             bin_in = td / "CommCenter"
             bin_out = td / "CommCenter.patched"
-            scp_get(host, pw, opts, COMMCENTER_BAK, bin_in)
-            inject_dylib(str(bin_in), BBVOICE_DYLIB, str(bin_out), weak=True)
-            _sign_injected_macho(root_dir, bin_in, bin_out, COMMCENTER_BID, td)
-            scp_put(host, pw, opts, bin_out, f"{COMMCENTER_BIN}.new")
-        r_mv = ssh_run(
+            if needs_inject:
+                r_has_bak = ssh_run(host, pw, opts, f'[ -f "{COMMCENTER_BAK}" ]', timeout=15)
+                if r_has_bak.returncode == 0:
+                    scp_get(host, pw, opts, COMMCENTER_BAK, bin_in)
+                    if not _is_clean_stock_commcenter(bin_in.read_bytes()):
+                        raise RuntimeError(
+                            f"Refusing to trust contaminated or invalid backup {COMMCENTER_BAK}"
+                        )
+                else:
+                    if not _is_clean_stock_commcenter(cur_bytes):
+                        raise RuntimeError(
+                            f"Missing {COMMCENTER_BAK} and live CommCenter is not clean stock {COMMCENTER_BID}"
+                        )
+                    shutil.copy2(cur_bin, bin_in)
+                    create_backup_from_live = True
+                inject_dylib(str(bin_in), BBVOICE_DYLIB, str(bin_out), weak=True)
+                injected = True
+            else:
+                shutil.copy2(cur_bin, bin_in)
+                shutil.copy2(cur_bin, bin_out)
+                resigned = True
+            _sign_injected_macho(
+                root_dir,
+                bin_in,
+                bin_out,
+                COMMCENTER_BID,
+                td,
+                require_entitlements=True,
+            )
+            actual_cc_id = COMMCENTER_BID
+        else:
+            verify_signed_macho(
+                cur_bin,
+                COMMCENTER_BID,
+                require_entitlements=True,
+                require_adhoc=True,
+            )
+
+        # All validation/signing passed — now stage backup (if needed), dylib, and CommCenter.
+        if create_backup_from_live:
+            r_bak = ssh_run(host, pw, opts, f'cp -p "{COMMCENTER_BIN}" "{COMMCENTER_BAK}"', timeout=20)
+            if r_bak.returncode != 0:
+                raise RuntimeError(f"Failed creating backup {COMMCENTER_BAK}: {r_bak.stderr.strip()}")
+        scp_put(host, pw, opts, dylib_path, f"{BBVOICE_DYLIB}.new")
+        r_lib = ssh_run(
             host,
             pw,
             opts,
-            f'chmod 755 "{COMMCENTER_BIN}.new" && chown 0:0 "{COMMCENTER_BIN}.new" && mv -f "{COMMCENTER_BIN}.new" "{COMMCENTER_BIN}"',
+            f'chmod 755 "{BBVOICE_DYLIB}.new" && chown 0:0 "{BBVOICE_DYLIB}.new" && mv -f "{BBVOICE_DYLIB}.new" "{BBVOICE_DYLIB}"',
             timeout=20,
         )
-        if r_mv.returncode != 0:
-            raise RuntimeError(f"Failed replacing CommCenter: {r_mv.stderr.strip()}")
-        injected = True
+        if r_lib.returncode != 0:
+            raise RuntimeError(f"Failed installing {BBVOICE_DYLIB}: {r_lib.stderr.strip()}")
+        if bin_out is not None:
+            scp_put(host, pw, opts, bin_out, f"{COMMCENTER_BIN}.new")
+            r_mv = ssh_run(
+                host,
+                pw,
+                opts,
+                f'chmod 755 "{COMMCENTER_BIN}.new" && chown 0:0 "{COMMCENTER_BIN}.new" && mv -f "{COMMCENTER_BIN}.new" "{COMMCENTER_BIN}"',
+                timeout=20,
+            )
+            if r_mv.returncode != 0:
+                raise RuntimeError(f"Failed replacing CommCenter: {r_mv.stderr.strip()}")
 
-    r_clean = ssh_run(
+    ssh_run(
         host,
         pw,
         opts,
         'rm -f /usr/lib/libn71m_bbvoice_test.dylib 2>/dev/null || true; '
-        'CNT=0; '
-        'if [ -d "/System/Library/Carrier Bundles/iPhone" ]; then '
-        '  CNT=$(find "/System/Library/Carrier Bundles/iPhone" -maxdepth 3 -type f '
-        '    \\( -name "overrides_N66*" -o -name "overrides_n66*" -o -name "overrides_N71*" -o -name "overrides_n71*" \\) '
-        '    -print -delete 2>/dev/null | wc -l | tr -d " "); '
-        'fi; '
-        'if [ ! -e "/System/Library/CountryBundles/iPhone" ] && [ -d "/System/Library/CountryBundles/iPad" ]; then '
-        '  ln -sfn iPad "/System/Library/CountryBundles/iPhone"; '
-        'fi; '
-        'killall -9 CommCenter 2>/dev/null || true; sync; echo "CLEANED=$CNT"',
+        'killall -9 CommCenter 2>/dev/null || true; sync',
         timeout=30,
     )
-    cleaned_m = re.search(r"CLEANED=(\d+)", r_clean.stdout)
-    cleaned = int(cleaned_m.group(1)) if cleaned_m else 0
+    tree_info = _inspect_remote_carrier_trees_ssh(host, pw, opts)
+    meta: dict[str, object] = {
+        "binary_sha256": dylib_sha,
+        "commcenter_id": actual_cc_id,
+        "entitlements_verified": True,
+        "status": "installed_unverified",
+        **tree_info,
+    }
+    cb_n = int(tree_info["carrier_n_overrides"])
+    warn_suffix = ""
+    if cb_n > 0:
+        warn_suffix = f"; WARNING: {cb_n} legacy N66/N71 override file(s) present in Carrier Bundles/iPhone (not blindly deleted)"
     if injected:
-        return f"Installed {BBVOICE_DYLIB}, weak-injected CommCenter & removed {cleaned} foreign 15.8.8 carrier override(s)"
-    return f"Updated {BBVOICE_DYLIB} (CommCenter already weak-injected; removed {cleaned} foreign carrier override(s))"
+        msg = (
+            f"Installed {BBVOICE_DYLIB} (sha256={dylib_sha[:12]}), weak-injected & verified CommCenter "
+            f"id={actual_cc_id}; carrier_tree={tree_info['carrier_tree_status']}{warn_suffix}"
+        )
+    elif resigned:
+        msg = (
+            f"Updated {BBVOICE_DYLIB} (sha256={dylib_sha[:12]}), re-signed & verified CommCenter "
+            f"id={actual_cc_id}; carrier_tree={tree_info['carrier_tree_status']}{warn_suffix}"
+        )
+    else:
+        msg = (
+            f"Updated {BBVOICE_DYLIB} (sha256={dylib_sha[:12]}), CommCenter verified "
+            f"id={actual_cc_id}; carrier_tree={tree_info['carrier_tree_status']}{warn_suffix}"
+        )
+    return msg, meta
 
 
 def is_vp_audio_fix_installed_ssh(host: str, pw: str, opts: list[str]) -> bool:
@@ -1745,7 +1908,7 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
             r_l = ssh_run(host, pw, opts, "[ -x /usr/local/libexec/ios16_sshd_launcher ]", timeout=15)
             if r_l.returncode != 0:
                 plan["sshd_launcher"] = (True, plan["sshd_launcher"][1], PATCH_VERSIONS["sshd_launcher"])
-        if not plan["bbvoice_fix"][0] and not is_bbvoice_fix_installed_ssh(host, pw, opts):
+        if not plan["bbvoice_fix"][0] and not is_bbvoice_fix_installed_ssh(host, pw, opts, manifest=manifest, local_dylib=bbvoice_dylib_path):
             plan["bbvoice_fix"] = (True, plan["bbvoice_fix"][1], PATCH_VERSIONS["bbvoice_fix"])
         if not plan["vp_audio_fix"][0] and not is_vp_audio_fix_installed_ssh(host, pw, opts):
             plan["vp_audio_fix"] = (True, plan["vp_audio_fix"][1], PATCH_VERSIONS["vp_audio_fix"])
@@ -1766,9 +1929,12 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
         patches_map = manifest.setdefault("patches", {})
         mac_bak = backup_root / f"pmu_{uuid}"
 
-        def record_patch(name: str) -> None:
+        def record_patch(name: str, extra: dict[str, object] | None = None) -> None:
             nonlocal manifest_dirty
-            patches_map[name] = {"version": PATCH_VERSIONS[name], "updated_at": utc_now_iso()}
+            entry: dict[str, object] = {"version": PATCH_VERSIONS[name], "updated_at": utc_now_iso()}
+            if extra:
+                entry.update(extra)
+            patches_map[name] = entry
             manifest_dirty = True
 
         print("[3/3] Applying required patches...")
@@ -1989,10 +2155,10 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
             skipped_names.append("health_support")
 
         if plan["bbvoice_fix"][0]:
-            b_msg = apply_bbvoice_fix_ssh(host, pw, opts, root_dir, bbvoice_dylib_path)
+            b_msg, b_meta = apply_bbvoice_fix_ssh(host, pw, opts, root_dir, bbvoice_dylib_path)
             print(f"  [+] bbvoice_fix v{PATCH_VERSIONS['bbvoice_fix']}: {b_msg}")
             applied_names.append("bbvoice_fix")
-            record_patch("bbvoice_fix")
+            record_patch("bbvoice_fix", extra=b_meta)
         else:
             skipped_names.append("bbvoice_fix")
 

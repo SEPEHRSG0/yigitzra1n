@@ -825,25 +825,27 @@ RSYNC_PID_PF=$!
 ) &
 RSYNC_PID_FW=$!
 RSYNC_PID_CB=""
-if [[ -d "$MNT_IP8/System/Library/Carrier Bundles/iPhone" ]]; then
-  mkdir -p "$MNT_R16/System/Library/Carrier Bundles/iPhone"
-  (
-    rsync -aq --ignore-existing "$MNT_IP8/System/Library/Carrier Bundles/iPhone/" "$MNT_R16/System/Library/Carrier Bundles/iPhone/" >/dev/null 2>&1 || true
-  ) &
-  RSYNC_PID_CB=$!
-fi
-RSYNC_PID_CN=""
-if [[ -d "$MNT_IP8/System/Library/CountryBundles/iPhone" ]]; then
-  mkdir -p "$MNT_R16/System/Library/CountryBundles/iPhone"
-  (
-    rsync -aq --ignore-existing "$MNT_IP8/System/Library/CountryBundles/iPhone/" "$MNT_R16/System/Library/CountryBundles/iPhone/" >/dev/null 2>&1 || true
-  ) &
-  RSYNC_PID_CN=$!
-fi
-wait "$RSYNC_PID_PF" "$RSYNC_PID_FW" ${RSYNC_PID_CB:+"$RSYNC_PID_CB"} ${RSYNC_PID_CN:+"$RSYNC_PID_CN"}
-if [[ ! -e "$MNT_R16/System/Library/CountryBundles/iPhone" && -d "$MNT_R16/System/Library/CountryBundles/iPad" ]]; then
-  ln -sfn "iPad" "$MNT_R16/System/Library/CountryBundles/iPhone"
-fi
+wait "$RSYNC_PID_PF" "$RSYNC_PID_FW"
+
+echo "  [*] Staging ${IP8_LABEL} Carrier Bundles and CountryBundles deterministically..."
+for cb_rel in "System/Library/Carrier Bundles/iPhone" "System/Library/CountryBundles/iPhone"; do
+  cb_src="$MNT_IP8/$cb_rel"
+  cb_dst="$MNT_R16/$cb_rel"
+  cb_stage="$TMP_WORK/cb_stage/$cb_rel"
+  if [[ -L "$cb_src" || ! -d "$cb_src" ]]; then
+    echo "[-] ERROR: Missing required donor directory: $cb_src" >&2
+    exit 1
+  fi
+  rm -rf "$cb_stage"
+  mkdir -p "$cb_stage"
+  rsync -a --delete "$cb_src/" "$cb_stage/"
+  if [[ -L "$cb_dst" ]]; then
+    rm -f "$cb_dst"
+  fi
+  mkdir -p "$cb_dst"
+  rsync -a --delete "$cb_stage/" "$cb_dst/"
+done
+"$VENV_PY" "$ROOT_DIR/scripts/validate_carrier_bundles.py" --donor-root "$MNT_IP8" --target-root "$MNT_R16"
 
 echo "  [*] Replacing iPad-only (~ipad) .loctable files & Cellular UI assets with iPhone 8 16.7.16 versions..."
 "$VENV_PY" "$ROOT_DIR/scripts/fix_loctables_iphone.py" "$MNT_IP8" "$MNT_R16"
@@ -1001,9 +1003,25 @@ patch_offline_macho() {
   local dylib="$3"
   local bid="$4"
   local weak_flag="${5:-}"
-  [[ -f "$target" ]] || return 0
-  cp -p "$target" "$MNT_R16/usr/local/share/backups/$bkp"
-  codesign -d --entitlements - --xml "$target" 2>/dev/null > "$TMP_WORK/$bkp.ent.plist" || true
+  local req_ent_flag="${6:-}"
+  if [[ ! -f "$target" ]]; then
+    if [[ "$req_ent_flag" == "--require-ent" ]]; then
+      echo "[-] ERROR: Required binary missing: $target" >&2
+      exit 1
+    fi
+    return 0
+  fi
+  local orig_copy="$MNT_R16/usr/local/share/backups/$bkp"
+  cp -p "$target" "$orig_copy"
+  if [[ "$req_ent_flag" == "--require-ent" ]]; then
+    codesign -d --entitlements - --xml "$target" > "$TMP_WORK/$bkp.ent.plist"
+    if [[ ! -s "$TMP_WORK/$bkp.ent.plist" ]] || ! grep -q "<plist" "$TMP_WORK/$bkp.ent.plist"; then
+      echo "[-] ERROR: Failed extracting required XML entitlements from $target" >&2
+      exit 1
+    fi
+  else
+    codesign -d --entitlements - --xml "$target" 2>/dev/null > "$TMP_WORK/$bkp.ent.plist" || true
+  fi
   if [[ "$weak_flag" == "--weak" ]]; then
     "$VENV_PY" "$ROOT_DIR/scripts/inject_dylib.py" --weak "$target" "$dylib" "$TMP_WORK/$bkp.patched"
   else
@@ -1013,6 +1031,11 @@ patch_offline_macho() {
     codesign -f -s - --pagesize 4096 -i "$bid" --entitlements "$TMP_WORK/$bkp.ent.plist" "$TMP_WORK/$bkp.patched"
   else
     codesign -f -s - --pagesize 4096 -i "$bid" "$TMP_WORK/$bkp.patched"
+  fi
+  if [[ "$req_ent_flag" == "--require-ent" ]]; then
+    "$VENV_PY" "$ROOT_DIR/scripts/verify_macho_sig.py" --orig "$orig_copy" --signed "$TMP_WORK/$bkp.patched" --expect-id "$bid" --require-adhoc --require-ent
+  else
+    "$VENV_PY" "$ROOT_DIR/scripts/verify_macho_sig.py" --orig "$orig_copy" --signed "$TMP_WORK/$bkp.patched" --expect-id "$bid" --require-adhoc
   fi
   rm -f "$target"
   mv "$TMP_WORK/$bkp.patched" "$target"
@@ -1031,7 +1054,7 @@ patch_offline_macho "$MNT_R16/Applications/MobileNotes.app/MobileNotes" "MobileN
 patch_offline_macho "$MNT_R16/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd" "corespeechd.orig" "/usr/lib/libn71m_sirifix.dylib" "com.apple.corespeechd"
 patch_offline_macho "$MNT_R16/System/Library/PrivateFrameworks/PhotosUIPrivate.framework/PlugIns/PhotosPosterProvider.appex/PhotosPosterProvider" "PhotosPosterProvider.orig" "/usr/lib/libn71m_photosposterfix.dylib" "com.apple.PhotosUIPrivate.PhotosPosterProvider" "--weak"
 patch_offline_macho "$MNT_R16/Applications/PosterBoard.app/PosterBoard" "PosterBoard.orig" "/usr/lib/libn71m_posterfix.dylib" "com.apple.PosterBoard" "--weak"
-patch_offline_macho "$MNT_R16/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter" "CommCenter.orig" "/usr/lib/libn71m_bbvoice.dylib" "com.apple.commcenter" "--weak"
+patch_offline_macho "$MNT_R16/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter" "CommCenter.orig" "/usr/lib/libn71m_bbvoice.dylib" "com.apple.coretelephony" "--weak" "--require-ent"
 patch_offline_macho "$MNT_R16/usr/sbin/mediaserverd" "mediaserverd.orig" "/usr/lib/libn71m_vpfix.dylib" "com.apple.mediaserverd" "--weak"
 if [[ -f "$MNT_R16/usr/lib/libyigitzra1n_sb.dylib" ]]; then
   patch_offline_macho "$MNT_R16/System/Library/CoreServices/SpringBoard.app/SpringBoard" "SpringBoard.orig" "/usr/lib/libyigitzra1n_sb.dylib" "com.apple.springboard" "--weak"

@@ -726,7 +726,7 @@ def main() -> None:
                 "id": "bbvoice_fix",
                 "version": pv["bbvoice_fix"],
                 "title": "Cellular Voice, SMS & LTE Data Fix",
-                "summary": "Installs libn71m_bbvoice.dylib into CommCenter (Mav13 D20/J128 hybrid) and cleans incompatible 15.8.8 carrier overrides so calls, SMS and LTE mobile data work together.",
+                "summary": "Installs libn71m_bbvoice.dylib into CommCenter (Mav13 D20/J128 hybrid), preserves stock com.apple.coretelephony signing ID and entitlements, and reports carrier bundle tree status without blindly deleting overrides.",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [

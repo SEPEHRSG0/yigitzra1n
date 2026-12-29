@@ -1,4 +1,4 @@
-# yigitzra1n v6.0.3
+# yigitzra1n v6.0.4
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, and iOS 18.7.12 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
@@ -24,11 +24,11 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 - **SSH & Security:** Fresh installs keep `sshd` on USB localhost by default; added Wi-Fi SSH toggle and root password settings inside `yigitzra1n.app`.
 - **Stability fixes:** Auto-recovery for stale A10 LLB bundles, PosterBoard dylib check on `patch`, and macOS `fetch_deps` mount fix.
 
-### v6.0.3
+### v6.0.4
 
-- Fixed parallel `codesign` race condition on `Sileo.app` during macOS A10 `prepare` (`stage_procursus_debs.py`).
-- Blocked A10 (`iPhone 7` / `7 Plus`) devices from entering the A9 `uninstall` / `ssh-ramdisk` path and added clearer DFU guidance.
-- Added active Preboot `AppleSN2400Charger` kernel check for iPhone 6s charging updates and skipped HFS tool checks for `install-app` / `patch` on Linux.
+- Fixed `CommCenter` signing identity on iPhone 6s / 6s Plus back to stock `com.apple.coretelephony` with strict XML/DER entitlement verification.
+- Made Carrier Bundle staging and patching safe and deterministic (removed the `iPad` fallback and blind `N66`/`N71` override deletion, added OTA rollback).
+- Bumped `bbvoice_fix` to `1.1` with SHA-256 verification and accurate status reporting. *(Note: carrier-specific VoLTE/IMS overrides for `N71`/`N66` are still under investigation for VoLTE-only carriers — please share redacted `CommCenter` logs via Messages if calls/SMS fail.)*
 
 ## Supported devices
 
@@ -149,6 +149,12 @@ Use this at your own risk and always back up your data first. Reach me via the i
 
 ## Previous releases
 
+### Earlier in v6.0.3
+
+- Fixed parallel `codesign` race condition on `Sileo.app` during macOS A10 `prepare` (`stage_procursus_debs.py`).
+- Blocked A10 (`iPhone 7` / `7 Plus`) devices from entering the A9 `uninstall` / `ssh-ramdisk` path and added clearer DFU guidance.
+- Added active Preboot `AppleSN2400Charger` kernel check for iPhone 6s charging updates and skipped HFS tool checks for `install-app` / `patch` on Linux.
+
 ### Earlier in v6.0.2
 
 - Fixed 6s / 6s Plus `prepare` picking up iPhone 7 / 7 Plus (`_P3_`) 15.8.8 IPSWs when both are in the same folder.
@@ -253,6 +259,7 @@ Use this at your own risk and always back up your data first. Reach me via the i
 ## Credits
 
 - **Yusuf Aker** ([TikTok: @yusuftech.ipsw](https://www.tiktok.com/@yusuftech.ipsw)) for real Samsung A9 testing and log/key verification.
+- **gmdz666** ([GitHub: gmdz666/yigitzra1n-n66ap](https://github.com/gmdz666/yigitzra1n-n66ap)) for iPhone 6s Plus (`n66ap`) port work and contributions.
 - **drift0x / plusra1n** ([GitHub: drift0x/plusra1n](https://github.com/drift0x/plusra1n)) for the PMU transplant reference.
 - **A10 iOS 18 Port Research References:** [amy-and-nicole/iphone-7-7p-ios-18](https://github.com/amy-and-nicole/iphone-7-7p-ios-18), [asdfugil](https://github.com/asdfugil) (`openra1n`, `iBootpatch2`), [crystall1nedev](https://github.com/crystall1nedev) (SSV/SEP research), and [khanhduytran0](https://github.com/khanhduytran0).
 - **checkm8:** [axi0mX](https://github.com/axi0mX)
@@ -287,11 +294,11 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 - **SSH ve Güvenlik:** Yeni kurulumlarda `sshd` varsayılan olarak USB üzerinden çalışır; `yigitzra1n.app` içine Wi-Fi SSH ve root parolası ayarları eklendi.
 - **Kararlılık düzeltmeleri:** Eskiyen A10 LLB için otomatik yenileme, `patch` sırasında PosterBoard dylib kontrolü ve macOS `fetch_deps` mount düzeltmesi.
 
-### v6.0.3
+### v6.0.4
 
-- macOS A10 `prepare` sırasında `Sileo.app` üzerindeki paralel `codesign` yarış hatası düzeltildi (`stage_procursus_debs.py`).
-- A10 (`iPhone 7` / `7 Plus`) cihazların A9 `uninstall` / `ssh-ramdisk` yoluna düşmesi engellendi ve DFU yönlendirmeleri netleştirildi.
-- iPhone 6s şarj güncellemesine aktif Preboot `AppleSN2400Charger` kernel kontrolü eklendi; Linux'ta `install-app` / `patch` için gereksiz HFS araç kontrolü kaldırıldı.
+- iPhone 6s / 6s Plus `CommCenter` imzalama kimliği stok `com.apple.coretelephony` değerine düzeltildi ve XML/DER entitlement doğrulaması eklendi.
+- Carrier Bundle kopyalama ve yedekleme güvenilir hale getirildi (`iPad` fallback'i ve kör `N66`/`N71` override silme kaldırıldı, OTA rollback eklendi).
+- `bbvoice_fix` `1.1` ile SHA-256 ve dürüst kurulum durumu raporlaması eklendi. *(Not: VoLTE-only bazı operatörlerde eksik `N71`/`N66` IMS ayarları hâlâ inceleniyor; arama/SMS çalışmıyorsa sansürlü `CommCenter` logunu Mesajlar üzerinden paylaşabilirsin.)*
 
 ## Desteklenen cihazlar
 
@@ -412,6 +419,12 @@ Tüm sorumluluk sana ait; başlamadan önce mutlaka yedeğini al. Uygulamadaki *
 
 ## Önceki sürümler
 
+### v6.0.3 ile gelenler
+
+- macOS A10 `prepare` sırasında `Sileo.app` üzerindeki paralel `codesign` yarış hatası düzeltildi (`stage_procursus_debs.py`).
+- A10 (`iPhone 7` / `7 Plus`) cihazların A9 `uninstall` / `ssh-ramdisk` yoluna düşmesi engellendi ve DFU yönlendirmeleri netleştirildi.
+- iPhone 6s şarj güncellemesine aktif Preboot `AppleSN2400Charger` kernel kontrolü eklendi; Linux'ta `install-app` / `patch` için gereksiz HFS araç kontrolü kaldırıldı.
+
 ### v6.0.2 ile gelenler
 
 - Aynı klasörde iPhone 7 / 7 Plus (`_P3_`) 15.8.8 IPSW'si olduğunda 6s / 6s Plus `prepare` adımının yanlış IPSW seçmesi düzeltildi.
@@ -516,6 +529,7 @@ Tüm sorumluluk sana ait; başlamadan önce mutlaka yedeğini al. Uygulamadaki *
 ## Teşekkürler
 
 - **Yusuf Aker** ([TikTok: @yusuftech.ipsw](https://www.tiktok.com/@yusuftech.ipsw)) — Gerçek Samsung A9 cihazında test, log ve anahtar doğrulaması için.
+- **gmdz666** ([GitHub: gmdz666/yigitzra1n-n66ap](https://github.com/gmdz666/yigitzra1n-n66ap)) — iPhone 6s Plus (`n66ap`) port çalışması ve katkıları için.
 - **drift0x / plusra1n** ([GitHub: drift0x/plusra1n](https://github.com/drift0x/plusra1n)) — PMU nakli referansı için.
 - **A10 iOS 18 Port Araştırma Referansları:** [amy-and-nicole/iphone-7-7p-ios-18](https://github.com/amy-and-nicole/iphone-7-7p-ios-18), [asdfugil](https://github.com/asdfugil) (`openra1n`, `iBootpatch2`), [crystall1nedev](https://github.com/crystall1nedev) (SSV/SEP araştırması) ve [khanhduytran0](https://github.com/khanhduytran0).
 - **checkm8:** [axi0mX](https://github.com/axi0mX)

@@ -112,6 +112,30 @@ class TestVersionAndParity(unittest.TestCase):
             pl = plistlib.loads(zf.read("yigitzra1n.app/Info.plist"))
             self.assertEqual(pl.get("CFBundleShortVersionString"), ver)
 
+    def test_macos_payload_source_parity(self):
+        import os
+        if os.environ.get("YIGITZRA1N_RELEASE_CHECK") != "1":
+            self.skipTest("Run with YIGITZRA1N_RELEASE_CHECK=1 to enforce payload parity")
+        payload = ROOT / "yigitzra1n.app/Contents/Resources/payload"
+        for rel in (
+            "VERSION",
+            "README.md",
+            "config/targets.json",
+            "scripts/06_build_rootfs.sh",
+            "scripts/linux_build_rootfs.py",
+            "scripts/patch_pmu.py",
+            "scripts/build_ota_release.py",
+            "scripts/verify_macho_sig.py",
+            "scripts/validate_carrier_bundles.py",
+            "src/yigitzra1n_app/yigitzra1n_helper.m",
+            "src/yigitzra1n_app/AppModels.swift",
+            "targets/d111_ios18/assets/yigitzra1n-app.zip",
+        ):
+            src = ROOT / rel
+            dst = payload / rel
+            self.assertTrue(dst.is_file(), f"Missing payload file: {rel}")
+            self.assertEqual(src.read_bytes(), dst.read_bytes(), f"Payload drift: {rel}")
+
 
 class TestVersionComparison(unittest.TestCase):
     @classmethod
@@ -290,6 +314,244 @@ class TestSecurityDefaults(unittest.TestCase):
         self.assertFalse(fnmatch.fnmatch("iPhone_5.5_P3_15.8.8_19H422_Restore.ipsw", globs["IPSW_6SP_1588_GLOB"]))
         ap_src = (ROOT / "targets/d111_ios18/tools/a10_pipeline.py").read_text(encoding="utf-8")
         self.assertGreaterEqual(ap_src.count("_run_a10_boot_with_stale_recovery("), 4)
+
+    def test_verify_macho_sig_checks_id_and_entitlements(self):
+        import plistlib
+        import struct
+        from typing import Optional
+        vms = load_module("test_verify_macho_sig", "scripts/verify_macho_sig.py")
+
+        def make_der(inner: bytes = b"\x02\x01\x01") -> bytes:
+            return b"\x70" + bytes([len(inner)]) + inner
+
+        def build_signed_macho(
+            ident: str,
+            flags: int,
+            ent_dict: Optional[dict],
+            *,
+            include_der: bool = True,
+            sizeofcmds_override: Optional[int] = None,
+            cs_datasize_override: Optional[int] = None,
+            duplicate_slot: Optional[int] = None,
+            bad_utf8: bool = False,
+            overlap_blobs: bool = False,
+            der_payload: Optional[bytes] = None,
+        ) -> bytes:
+            id_bytes = (b"\xff\xfe" if bad_utf8 else ident.encode("utf-8")) + b"\x00"
+            cd_hdr_len = 88  # v0x20400 CodeDirectory
+            hash_off = cd_hdr_len + len(id_bytes)
+            cd_len = hash_off  # 0 code slots for minimal fixture
+            cd_body = struct.pack(
+                ">IIIIII",
+                0xFADE0C02, cd_len, 0x20400, flags, hash_off, cd_hdr_len,
+            ).ljust(cd_hdr_len, b"\x00") + id_bytes
+            blobs: list[tuple[int, bytes]] = [(0, cd_body)]
+            if ent_dict is not None:
+                xml = plistlib.dumps(ent_dict, fmt=plistlib.FMT_XML)
+                blobs.append((5, struct.pack(">II", 0xFADE7171, 8 + len(xml)) + xml))
+            if include_der:
+                der = make_der() if der_payload is None else der_payload
+                blobs.append((7, struct.pack(">II", 0xFADE7172, 8 + len(der)) + der))
+            if duplicate_slot is not None:
+                blobs.append((duplicate_slot, blobs[0][1]))
+            sb_hdr_len = 12 + len(blobs) * 8
+            cur = sb_hdr_len
+            index = bytearray()
+            payload = bytearray()
+            for idx_i, (stype, bdata) in enumerate(blobs):
+                soff = (cur - 4) if (overlap_blobs and idx_i == 1) else cur
+                index += struct.pack(">II", stype, soff)
+                payload += bdata
+                cur += len(bdata)
+            sb = struct.pack(">III", 0xFADE0CC0, cur, len(blobs)) + bytes(index) + bytes(payload)
+            cs_off = 32 + 16
+            cs_sz = len(sb) if cs_datasize_override is None else cs_datasize_override
+            lc_cs = struct.pack("<IIII", 0x1D, 16, cs_off, cs_sz)
+            sc = 16 if sizeofcmds_override is None else sizeofcmds_override
+            hdr = struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, 1, sc, 0, 0)
+            return hdr + lc_cs + sb
+
+        ent_ok = {"application-identifier": "com.apple.coretelephony", "flag": True, "count": 1}
+        with tempfile.TemporaryDirectory() as td_s:
+            td = Path(td_s)
+            orig = td / "CommCenter.orig"
+            good = td / "CommCenter.good"
+            orig.write_bytes(build_signed_macho("com.apple.coretelephony", 0x2, ent_ok))
+            good.write_bytes(build_signed_macho("com.apple.coretelephony", 0x2, ent_ok))
+
+            info = vms.verify_signed_macho(good, "com.apple.coretelephony", orig_path=orig, require_entitlements=True, require_adhoc=True)
+            self.assertEqual(info["identifier"], "com.apple.coretelephony")
+            self.assertTrue(info["has_der_ent"])
+
+            bad_cases = {
+                "bad_id": build_signed_macho("com.apple.commcenter", 0x2, ent_ok),
+                "bad_ent_value": build_signed_macho("com.apple.coretelephony", 0x2, {"application-identifier": "wrong", "flag": True, "count": 1}),
+                "bool_vs_int": build_signed_macho("com.apple.coretelephony", 0x2, {"application-identifier": "com.apple.coretelephony", "flag": 1, "count": True}),
+                "no_xml": build_signed_macho("com.apple.coretelephony", 0x2, None),
+                "no_der": build_signed_macho("com.apple.coretelephony", 0x2, ent_ok, include_der=False),
+                "bad_der": build_signed_macho("com.apple.coretelephony", 0x2, ent_ok, der_payload=b"\x30\x10\x01"),
+                "bad_nested_der": build_signed_macho("com.apple.coretelephony", 0x2, ent_ok, der_payload=b"\x70\x04\x30\x05\x02\x01"),
+                "sizeofcmds_0": build_signed_macho("com.apple.coretelephony", 0x2, ent_ok, sizeofcmds_override=0),
+                "datasize_1": build_signed_macho("com.apple.coretelephony", 0x2, ent_ok, cs_datasize_override=1),
+                "dup_slot": build_signed_macho("com.apple.coretelephony", 0x2, ent_ok, duplicate_slot=0),
+                "bad_utf8": build_signed_macho("com.apple.coretelephony", 0x2, ent_ok, bad_utf8=True),
+                "overlap": build_signed_macho("com.apple.coretelephony", 0x2, ent_ok, overlap_blobs=True),
+            }
+            for label, blob in bad_cases.items():
+                bp = td / f"{label}.bin"
+                bp.write_bytes(blob)
+                with self.assertRaises(ValueError, msg=f"case {label} should have failed"):
+                    vms.verify_signed_macho(bp, "com.apple.coretelephony", orig_path=orig, require_entitlements=True, require_adhoc=True)
+
+            # Explicit XML-only policy still allowed when requested without DER requirement.
+            xml_only = td / "xml_only.bin"
+            xml_only.write_bytes(build_signed_macho("com.apple.coretelephony", 0x2, ent_ok, include_der=False))
+            vms.verify_signed_macho(xml_only, "com.apple.coretelephony", require_entitlements=True, require_der=False, require_adhoc=True)
+            # Changed DER bytes caught when compare_der_bytes=True
+            der_changed = td / "der_changed.bin"
+            der_changed.write_bytes(build_signed_macho("com.apple.coretelephony", 0x2, ent_ok, der_payload=make_der(b"\x02\x01\x02")))
+            with self.assertRaises(ValueError):
+                vms.verify_signed_macho(der_changed, "com.apple.coretelephony", orig_path=orig, require_entitlements=True, compare_der_bytes=True, require_adhoc=True)
+            # Version-specific CodeDirectory header size check (v0x20500 requires >= 96B)
+            self.assertEqual(vms._min_cd_header_len(0x20500), 96)
+            self.assertEqual(vms._min_cd_header_len(0x20400), 88)
+
+    def test_validate_carrier_bundles_checks_hashes_symlinks_pri(self):
+        import plistlib
+        import shutil
+        vcb = load_module("test_validate_carrier_bundles", "scripts/validate_carrier_bundles.py")
+
+        def make_root(root: Path) -> None:
+            cb = root / "System/Library/Carrier Bundles/iPhone"
+            cn = root / "System/Library/CountryBundles/iPhone"
+            tm = cb / "TMobile_US.bundle"
+            (tm / "signatures").mkdir(parents=True)
+            (tm / "carrier.plist").write_bytes(plistlib.dumps({"CarrierName": "T-Mobile"}))
+            (tm / "overrides_D20_D21_D22.plist").write_bytes(
+                plistlib.dumps({"DerPriFileName": "overrides_D20_D21_D22.der.pri"})
+            )
+            (tm / "overrides_D20_D21_D22.der.pri").write_bytes(b"PRI-DATA")
+            (tm / "signatures/overrides_D20_D21_D22.plist").write_bytes(b"SIG")
+            (cb / "310260_GID1-54").symlink_to("TMobile_US.bundle")
+
+            mx = cn / "Mexico.bundle"
+            (mx / "signatures").mkdir(parents=True)
+            (mx / "carrier.plist").write_bytes(plistlib.dumps({"Country": "MX"}))
+            (mx / "overrides_N66_N71.plist").write_bytes(plistlib.dumps({"IMSConfig": {}}))
+            (mx / "signatures/overrides_N66_N71.plist").write_bytes(b"MXSIG")
+
+        with tempfile.TemporaryDirectory() as td_s:
+            td = Path(td_s)
+            donor = td / "donor"
+            target = td / "target"
+            make_root(donor)
+            make_root(target)
+
+            res = vcb.validate_carrier_trees(target, donor)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["trees"]["System/Library/CountryBundles/iPhone"]["n_series_overrides"], 2)
+
+            # Mutated file hash must fail
+            (target / "System/Library/Carrier Bundles/iPhone/TMobile_US.bundle/overrides_D20_D21_D22.der.pri").write_bytes(b"BAD")
+            self.assertFalse(vcb.validate_carrier_trees(target, donor)["ok"])
+            shutil.rmtree(target)
+            make_root(target)
+
+            # Missing DerPriFileName target must fail
+            (target / "System/Library/Carrier Bundles/iPhone/TMobile_US.bundle/overrides_D20_D21_D22.der.pri").unlink()
+            self.assertFalse(vcb.validate_carrier_trees(target, None)["ok"])
+            shutil.rmtree(target)
+            make_root(target)
+
+            # PRI symlink pointing to a directory must fail
+            pri_p = target / "System/Library/Carrier Bundles/iPhone/TMobile_US.bundle/overrides_D20_D21_D22.der.pri"
+            pri_p.unlink()
+            (target / "System/Library/Carrier Bundles/iPhone/TMobile_US.bundle/not_a_file").mkdir()
+            pri_p.symlink_to("not_a_file")
+            self.assertFalse(vcb.validate_carrier_trees(target, None)["ok"])
+            shutil.rmtree(target)
+            make_root(target)
+
+            # Symlink cycle must fail
+            (target / "System/Library/Carrier Bundles/iPhone/cycA.bundle").symlink_to("cycB.bundle")
+            (target / "System/Library/Carrier Bundles/iPhone/cycB.bundle").symlink_to("cycA.bundle")
+            self.assertFalse(vcb.validate_carrier_trees(target, None)["ok"])
+            shutil.rmtree(target)
+            make_root(target)
+
+            # Missing intermediate directory followed by .. must fail
+            bad_rel, bad_err = vcb._resolve_virtual_path(target, "System/Library/Carrier Bundles/iPhone/nope/../TMobile_US.bundle")
+            self.assertIsNone(bad_rel)
+            self.assertIsNotNone(bad_err)
+            # Regular file followed by .. must also fail
+            bad_file_rel, bad_file_err = vcb._resolve_virtual_path(
+                target, "System/Library/Carrier Bundles/iPhone/TMobile_US.bundle/carrier.plist/../overrides_D20_D21_D22.plist"
+            )
+            self.assertIsNone(bad_file_rel)
+            self.assertIsNotNone(bad_file_err)
+            # Relative symlink escaping virtual root must fail
+            (target / "System/Library/Carrier Bundles/iPhone/esc.bundle").symlink_to("../../../../../../etc/passwd")
+            self.assertFalse(vcb.validate_carrier_trees(target, None)["ok"])
+            shutil.rmtree(target)
+            make_root(target)
+
+            # CountryBundles/iPhone symlink -> iPad must fail
+            cn = target / "System/Library/CountryBundles/iPhone"
+            shutil.rmtree(cn)
+            (target / "System/Library/CountryBundles/iPad").mkdir(parents=True, exist_ok=True)
+            cn.symlink_to("iPad")
+            self.assertFalse(vcb.validate_carrier_trees(target, donor)["ok"])
+
+            # Wrong symlink target must fail
+            shutil.rmtree(target)
+            make_root(target)
+            link = target / "System/Library/Carrier Bundles/iPhone/310260_GID1-54"
+            link.unlink()
+            link.symlink_to("Wrong.bundle")
+            self.assertFalse(vcb.validate_carrier_trees(target, donor)["ok"])
+
+    def test_baseband_p0_signing_and_override_regressions(self):
+        pmu = load_module("test_patch_pmu_p0", "scripts/patch_pmu.py")
+        self.assertEqual(pmu.COMMCENTER_BID, "com.apple.coretelephony")
+        self.assertEqual(pmu.PATCH_VERSIONS["bbvoice_fix"], "1.1")
+        self.assertNotIn(
+            "/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter",
+            [p for p, _ in pmu.ADHOC_SIGN_TARGETS],
+        )
+        # Legacy string manifest entry or missing local_dylib must NOT pass is_bbvoice_fix_installed_ssh
+        self.assertFalse(pmu.is_bbvoice_fix_installed_ssh("127.0.0.1", "", [], manifest={"patches": {"bbvoice_fix": "installed"}}))
+        self.assertFalse(pmu.is_bbvoice_fix_installed_ssh("127.0.0.1", "", [], manifest=None))
+        self.assertFalse(
+            pmu.is_bbvoice_fix_installed_ssh(
+                "127.0.0.1", "", [],
+                manifest={"patches": {"bbvoice_fix": {"version": "1.1", "commcenter_id": "com.apple.coretelephony", "entitlements_verified": True, "binary_sha256": "a" * 64}}},
+                local_dylib=None,
+            )
+        )
+        init_m = pmu.build_initial_manifest(ROOT)
+        self.assertTrue(init_m["patches"]["bbvoice_fix"].get("entitlements_verified"))
+        self.assertEqual(init_m["patches"]["bbvoice_fix"].get("commcenter_id"), "com.apple.coretelephony")
+        # Contaminated backup must NOT pass _is_clean_stock_commcenter
+        self.assertFalse(pmu._is_clean_stock_commcenter(b"libn71m_bbvoice.dylib" + b"\x00" * 1024))
+        for rel in (
+            "scripts/06_build_rootfs.sh",
+            "scripts/linux_build_rootfs.py",
+            "scripts/patch_pmu.py",
+            "src/yigitzra1n_app/yigitzra1n_helper.m",
+        ):
+            txt = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertNotIn("com.apple.commcenter", txt, rel)
+            self.assertNotIn('ln -sfn "iPad"', txt, rel)
+            self.assertNotIn('ln -sfn iPad "/System/Library/CountryBundles/iPhone"', txt, rel)
+            self.assertNotIn('os.symlink("iPad"', txt, rel)
+            self.assertNotIn('symlink("iPad"', txt, rel)
+        self.assertNotIn("-print -delete", (ROOT / "scripts/patch_pmu.py").read_text(encoding="utf-8"))
+        helper_txt = (ROOT / "src/yigitzra1n_app/yigitzra1n_helper.m").read_text(encoding="utf-8")
+        self.assertIn("readingLiveBin && hasDylib && existingAdhoc && identOk", helper_txt)
+        self.assertIn("!xmlEntBlob || !derEntBlob || !xmlOk || !derStructOk", helper_txt)
+        self.assertNotIn('overrides_n71', helper_txt.split("patch_commcenter_bbvoice")[1].split("inspect_carrier_trees_summary")[0])
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertGreaterEqual(readme.count("https://github.com/gmdz666/yigitzra1n-n66ap"), 2)
 
 
 class TestSyntaxChecks(unittest.TestCase):

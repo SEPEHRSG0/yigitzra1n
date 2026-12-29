@@ -945,6 +945,7 @@ static NSDictionary *read_hardware_telemetry(void) {
     BOOL ellekitOk = (access("/var/run/yigitzra1n_ellekit.loaded", F_OK) == 0);
 
     tel[@"bbvoice_active"] = @(bbOk);
+    tel[@"bbvoice_status"] = bbOk ? @"installed_unverified" : @"missing";
     tel[@"vpfix_active"] = @(vpOk);
     tel[@"siri_mic_active"] = @(siriOk);
     tel[@"jetsam_tuned"] = @(jetsamOk);
@@ -1395,7 +1396,9 @@ static NSDictionary *load_stock_tweaks(void) {
 }
 
 static NSString *sha256_file_hex(NSString *path);
-static void save_installed_patches_updates(NSDictionary<NSString *, NSString *> *updates, NSString *toolVer);
+static void save_installed_patches_updates(NSDictionary<NSString *, NSString *> *updates,
+                                           NSDictionary<NSString *, NSDictionary *> *metaById,
+                                           NSString *toolVer);
 static int native_kill_by_name(NSArray<NSString *> *names, int sig);
 
 static BOOL sync_embedded_sb_dylib_if_needed(NSString *appDir) {
@@ -1429,7 +1432,7 @@ static BOOL sync_embedded_sb_dylib_if_needed(NSString *appDir) {
         : @"";
     if (appVer.length > 0) {
         NSString *patchId = is_a10_ios18_host() ? @"a10_sb_tweak" : @"sb_tweak";
-        save_installed_patches_updates(@{ patchId: appVer }, appVer);
+        save_installed_patches_updates(@{ patchId: appVer }, @{}, appVer);
     }
     return YES;
 }
@@ -3150,9 +3153,14 @@ static BOOL inject_weak_dylib_and_adhoc_sign(NSString *binPath,
         return NO;
     }
 
+    BOOL isCoreTelephony = [defaultIdent isEqualToString:@"com.apple.coretelephony"];
+    BOOL readingLiveBin = [readPath isEqualToString:binPath];
     NSString *identStr = defaultIdent;
+    NSString *existingIdent = nil;
     NSData *xmlEntBlob = nil;
     NSData *derEntBlob = nil;
+    NSDictionary *xmlEntDict = nil;
+    BOOL derStructOk = NO;
     BOOL existingAdhoc = NO;
 
     if (origCsOff > 0 && origCsSize >= 12 && (uint64_t)origCsOff + origCsSize <= data.length) {
@@ -3166,37 +3174,93 @@ static BOOL inject_weak_dylib_and_adhoc_sign(NSString *binPath,
                 uint32_t bmagic = yg_read_be32(sb + boff);
                 uint32_t blen = yg_read_be32(sb + boff + 4);
                 if (blen < 8 || boff + blen > origCsSize) continue;
-                if (stype == 0 && bmagic == 0xFADE0C02U && blen >= 24) {
+                if (stype == 0 && bmagic == 0xFADE0C02U && blen >= 44) {
                     uint32_t cflags = yg_read_be32(sb + boff + 12);
                     existingAdhoc = ((cflags & 0x2U) != 0);
                     uint32_t ioff = yg_read_be32(sb + boff + 20);
-                    if (ioff > 0 && ioff < blen) {
+                    if (ioff >= 44 && ioff < blen) {
                         const char *idPtr = (const char *)(sb + boff + ioff);
                         size_t maxLen = blen - ioff;
                         size_t n = strnlen(idPtr, maxLen);
                         if (n > 0 && n < maxLen) {
                             NSString *parsed = [[NSString alloc] initWithBytes:idPtr length:n encoding:NSUTF8StringEncoding];
-                            if (parsed.length) identStr = parsed;
+                            if (parsed.length) {
+                                existingIdent = parsed;
+                                if (!isCoreTelephony) {
+                                    identStr = parsed;
+                                }
+                            }
                         }
                     }
-                } else if (stype == 5 && bmagic == 0xFADE7171U) {
+                } else if (stype == 5 && bmagic == 0xFADE7171U && blen > 8) {
                     xmlEntBlob = [NSData dataWithBytes:(sb + boff) length:blen];
-                } else if (stype == 7 && bmagic == 0xFADE7172U) {
-                    derEntBlob = [NSData dataWithBytes:(sb + boff) length:blen];
+                    NSData *xmlPayload = [NSData dataWithBytes:(sb + boff + 8) length:(blen - 8)];
+                    id plistObj = [NSPropertyListSerialization propertyListWithData:xmlPayload options:NSPropertyListImmutable format:NULL error:nil];
+                    if ([plistObj isKindOfClass:[NSDictionary class]]) {
+                        xmlEntDict = (NSDictionary *)plistObj;
+                    }
+                } else if (stype == 7 && bmagic == 0xFADE7172U && blen > 10) {
+                    const uint8_t *dp = sb + boff + 8;
+                    size_t dlen = blen - 8;
+                    uint8_t dtag = dp[0];
+                    uint8_t dfirst = dp[1];
+                    size_t dhdr = 0, dcontent = 0;
+                    BOOL okLen = NO;
+                    if (dtag == 0x30 || dtag == 0x31 || dtag == 0x70) {
+                        if (dfirst < 0x80) {
+                            dhdr = 2; dcontent = dfirst; okLen = YES;
+                        } else if (dfirst != 0x80) {
+                            uint8_t nb = dfirst & 0x7FU;
+                            if (nb >= 1 && nb <= 4 && (size_t)(2 + nb) <= dlen && dp[2] != 0) {
+                                for (uint8_t bi = 0; bi < nb; bi++) dcontent = (dcontent << 8) | dp[2 + bi];
+                                if (dcontent >= 0x80) { dhdr = 2 + nb; okLen = YES; }
+                            }
+                        }
+                    }
+                    if (okLen && dcontent > 0 && (dhdr + dcontent == dlen)) {
+                        derEntBlob = [NSData dataWithBytes:(sb + boff) length:blen];
+                        derStructOk = YES;
+                    }
                 }
             }
         }
     }
 
-    if (hasDylib && existingAdhoc) {
+    if (isCoreTelephony) {
+        BOOL xmlOk = [xmlEntDict[@"application-identifier"] isEqual:@"com.apple.coretelephony"]
+            && [xmlEntDict[@"seatbelt-profiles"] isKindOfClass:[NSArray class]]
+            && [(NSArray *)xmlEntDict[@"seatbelt-profiles"] containsObject:@"CommCenter"];
+        if (!xmlEntBlob || !derEntBlob || !xmlOk || !derStructOk) {
+            if (errOut) *errOut = @"Missing or invalid XML/DER entitlements on CommCenter; refusing to re-sign";
+            return NO;
+        }
+        if (!readingLiveBin && (hasDylib || ![existingIdent isEqualToString:@"com.apple.coretelephony"])) {
+            if (errOut) *errOut = @"Contaminated or invalid CommCenter backup; refusing to use it";
+            return NO;
+        }
+    }
+
+    BOOL identOk = !isCoreTelephony || [existingIdent isEqualToString:@"com.apple.coretelephony"];
+    if (readingLiveBin && hasDylib && existingAdhoc && identOk) {
         return YES;
     }
 
     if (backupPath.length) {
         NSFileManager *fm = [NSFileManager defaultManager];
         if (![fm fileExistsAtPath:backupPath]) {
-            [fm createDirectoryAtPath:[backupPath stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:nil];
-            [fm copyItemAtPath:binPath toPath:backupPath error:nil];
+            if (isCoreTelephony) {
+                if (hasDylib || ![existingIdent isEqualToString:@"com.apple.coretelephony"] || !xmlEntBlob || !derEntBlob) {
+                    if (errOut) *errOut = @"Missing clean stock CommCenter backup; refusing to save modified binary as backup";
+                    return NO;
+                }
+            }
+            NSError *mkErr = nil;
+            [fm createDirectoryAtPath:[backupPath stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:&mkErr];
+            NSError *cpErr = nil;
+            if (![fm copyItemAtPath:binPath toPath:backupPath error:&cpErr] && isCoreTelephony) {
+                if (errOut) *errOut = [NSString stringWithFormat:@"Failed creating backup %@: %@", backupPath, cpErr.localizedDescription ?: @"copy error"];
+                return NO;
+            }
         }
     }
 
@@ -3482,44 +3546,93 @@ static BOOL patch_all_mobile_notes_binaries(NSString **errOut) {
     return YES;
 }
 
-static BOOL patch_commcenter_bbvoice(NSString **errOut) {
+static NSDictionary *inspect_carrier_trees_summary(void) {
     NSFileManager *fm = [NSFileManager defaultManager];
-    NSString *ccBin = @"/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter";
-    NSString *ccBak = @"/usr/local/share/backups/CommCenter.orig";
-    NSString *pErr = nil;
-    if (!inject_weak_dylib_and_adhoc_sign(ccBin, @"/usr/lib/libn71m_bbvoice.dylib", @"com.apple.commcenter", ccBak, &pErr)) {
-        if (errOut) *errOut = pErr ?: @"Failed patching CommCenter";
-        return NO;
-    }
-    unlink("/usr/lib/libn71m_bbvoice_test.dylib");
-
-    // Remove incompatible iOS 15.8.8 N71/N66 override files from iOS 16.7.16 signed Carrier Bundles
-    NSString *cbRoot = @"/System/Library/Carrier Bundles/iPhone";
-    for (NSString *entry in ([fm contentsOfDirectoryAtPath:cbRoot error:nil] ?: @[])) {
-        NSString *bPath = [cbRoot stringByAppendingPathComponent:entry];
-        struct stat bst;
-        if (lstat(bPath.UTF8String, &bst) != 0 || !S_ISDIR(bst.st_mode)) continue;
-        NSArray<NSString *> *scanDirs = @[bPath, [bPath stringByAppendingPathComponent:@"signatures"]];
-        for (NSString *sDir in scanDirs) {
-            for (NSString *fn in ([fm contentsOfDirectoryAtPath:sDir error:nil] ?: @[])) {
-                NSString *low = fn.lowercaseString;
-                if ([low hasPrefix:@"overrides_n71"] || [low hasPrefix:@"overrides_n66"]) {
-                    NSString *fp = [sDir stringByAppendingPathComponent:fn];
-                    struct stat fst;
-                    if (lstat(fp.UTF8String, &fst) == 0 && !S_ISDIR(fst.st_mode)) {
-                        unlink(fp.UTF8String);
+    NSString *(^treeType)(NSString *) = ^NSString *(NSString *path) {
+        struct stat st;
+        if (lstat(path.UTF8String, &st) != 0) return @"missing";
+        if (S_ISLNK(st.st_mode)) return @"symlink";
+        if (S_ISDIR(st.st_mode)) return @"dir";
+        return @"other";
+    };
+    BOOL enumFailed = NO;
+    BOOL *enumFailedPtr = &enumFailed;
+    NSUInteger (^countNSeries)(NSString *) = ^NSUInteger(NSString *root) {
+        NSUInteger cnt = 0;
+        NSError *rootErr = nil;
+        NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:root error:&rootErr];
+        if (!entries || rootErr) {
+            *enumFailedPtr = YES;
+            return 0;
+        }
+        for (NSString *entry in entries) {
+            NSString *bPath = [root stringByAppendingPathComponent:entry];
+            struct stat bst;
+            if (lstat(bPath.UTF8String, &bst) != 0 || !S_ISDIR(bst.st_mode)) continue;
+            for (NSString *sDir in @[bPath, [bPath stringByAppendingPathComponent:@"signatures"]]) {
+                struct stat sst;
+                if (lstat(sDir.UTF8String, &sst) != 0 || !S_ISDIR(sst.st_mode)) continue;
+                NSError *subErr = nil;
+                NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:sDir error:&subErr];
+                if (!files || subErr) {
+                    *enumFailedPtr = YES;
+                    continue;
+                }
+                for (NSString *fn in files) {
+                    NSString *low = fn.lowercaseString;
+                    if ([low hasPrefix:@"overrides_n71"] || [low hasPrefix:@"overrides_n66"]) {
+                        cnt++;
                     }
                 }
             }
         }
+        return cnt;
+    };
+    NSString *cbPath = @"/System/Library/Carrier Bundles/iPhone";
+    NSString *cnPath = @"/System/Library/CountryBundles/iPhone";
+    NSString *cbType = treeType(cbPath);
+    NSString *cnType = treeType(cnPath);
+    NSUInteger cbN = [cbType isEqualToString:@"dir"] ? countNSeries(cbPath) : 0;
+    NSUInteger cnN = [cnType isEqualToString:@"dir"] ? countNSeries(cnPath) : 0;
+    NSString *status = @"ok_clean_donor_shape";
+    if (![cbType isEqualToString:@"dir"] || ![cnType isEqualToString:@"dir"]) {
+        NSString *tgt = [cnType isEqualToString:@"symlink"] ? ([fm destinationOfSymbolicLinkAtPath:cnPath error:nil] ?: @"") : @"";
+        status = tgt.length
+            ? [NSString stringWithFormat:@"invalid(cb=%@,cn=%@->%@)", cbType, cnType, tgt]
+            : [NSString stringWithFormat:@"invalid(cb=%@,cn=%@)", cbType, cnType];
+    } else if (enumFailed) {
+        status = @"error(enumeration_failed)";
+    } else if (cbN > 0) {
+        status = [NSString stringWithFormat:@"needs_review(carrier_n_overrides=%lu)", (unsigned long)cbN];
     }
+    return @{
+        @"carrier_tree_status": status,
+        @"carrier_n_overrides": @(cbN),
+        @"country_n_overrides": @(cnN),
+    };
+}
 
-    struct stat cnst;
-    if (lstat("/System/Library/CountryBundles/iPhone", &cnst) != 0) {
-        struct stat padst;
-        if (stat("/System/Library/CountryBundles/iPad", &padst) == 0 && S_ISDIR(padst.st_mode)) {
-            symlink("iPad", "/System/Library/CountryBundles/iPhone");
+static BOOL patch_commcenter_bbvoice(NSString **errOut, NSDictionary **metaOut) {
+    NSString *ccBin = @"/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter";
+    NSString *ccBak = @"/usr/local/share/backups/CommCenter.orig";
+    NSString *pErr = nil;
+    // Preserve stock com.apple.coretelephony signing identity and XML/DER entitlements.
+    // Do not blindly delete N66/N71 overrides or symlink CountryBundles/iPhone -> iPad.
+    if (!inject_weak_dylib_and_adhoc_sign(ccBin, @"/usr/lib/libn71m_bbvoice.dylib", @"com.apple.coretelephony", ccBak, &pErr)) {
+        if (errOut) *errOut = pErr ?: @"Failed patching CommCenter";
+        return NO;
+    }
+    unlink("/usr/lib/libn71m_bbvoice_test.dylib");
+    if (metaOut) {
+        NSMutableDictionary *meta = [inspect_carrier_trees_summary() mutableCopy];
+        meta[@"commcenter_id"] = @"com.apple.coretelephony";
+        meta[@"entitlements_verified"] = @YES;
+        meta[@"status"] = @"installed_unverified";
+        NSString *dSha = sha256_file_hex(@"/usr/lib/libn71m_bbvoice.dylib");
+        if (dSha.length == 64) {
+            meta[@"binary_sha256"] = dSha;
         }
+        *metaOut = meta;
     }
 
     run_tool(@"/var/jb/usr/bin/killall", @[@"-9", @"CommCenter"]);
@@ -5079,7 +5192,9 @@ static BOOL is_allowed_ota_dst(NSString *dst) {
     return YES;
 }
 
-static void save_installed_patches_updates(NSDictionary<NSString *, NSString *> *updates, NSString *toolVer) {
+static void save_installed_patches_updates(NSDictionary<NSString *, NSString *> *updates,
+                                           NSDictionary<NSString *, NSDictionary *> *metaById,
+                                           NSString *toolVer) {
     NSString *manifestPath = @"/usr/local/share/yigitzra1n/patches.json";
     NSFileManager *fm = [NSFileManager defaultManager];
     NSMutableDictionary *root = [NSMutableDictionary dictionary];
@@ -5099,7 +5214,16 @@ static void save_installed_patches_updates(NSDictionary<NSString *, NSString *> 
         ? root[@"patches"]
         : [NSMutableDictionary dictionary];
     for (NSString *k in updates) {
-        pmap[k] = @{@"version": updates[k], @"updated_at": nowIso};
+        NSMutableDictionary *entry = [pmap[k] isKindOfClass:[NSDictionary class]]
+            ? [((NSDictionary *)pmap[k]) mutableCopy]
+            : [NSMutableDictionary dictionary];
+        entry[@"version"] = updates[k];
+        entry[@"updated_at"] = nowIso;
+        NSDictionary *extra = metaById[k];
+        if ([extra isKindOfClass:[NSDictionary class]]) {
+            [entry addEntriesFromDictionary:extra];
+        }
+        pmap[k] = entry;
     }
     root[@"patches"] = pmap;
     [fm createDirectoryAtPath:@"/usr/local/share/yigitzra1n" withIntermediateDirectories:YES attributes:nil error:nil];
@@ -5173,6 +5297,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
     NSMutableArray<NSString *> *appliedIds = [NSMutableArray array];
     NSMutableArray<NSString *> *otaWarnings = [NSMutableArray array];
     NSMutableDictionary<NSString *, NSString *> *manifestUpdates = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSDictionary *> *manifestMeta = [NSMutableDictionary dictionary];
     BOOL needsRespring = NO;
     BOOL needsReboot = NO;
 
@@ -5189,12 +5314,38 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
         }
 
         NSArray<NSDictionary *> *files = [p[@"files"] isKindOfClass:[NSArray class]] ? p[@"files"] : @[];
+        NSMutableArray<NSDictionary *> *rollbackList = [NSMutableArray array];
+        void (^rollbackStagedFiles)(void) = ^{
+            for (NSDictionary *rb in [rollbackList reverseObjectEnumerator]) {
+                NSString *rbDst = rb[@"dst"];
+                NSString *rbBak = rb[@"bak"];
+                if (rbBak.length > 0) {
+                    if ([fm fileExistsAtPath:rbBak]) {
+                        rename(rbBak.UTF8String, rbDst.UTF8String);
+                    }
+                } else {
+                    unlink(rbDst.UTF8String);
+                }
+            }
+            [rollbackList removeAllObjects];
+        };
+        void (^cleanupRollbackBackups)(void) = ^{
+            for (NSDictionary *rb in rollbackList) {
+                NSString *rbBak = rb[@"bak"];
+                if (rbBak.length > 0) {
+                    unlink(rbBak.UTF8String);
+                }
+            }
+            [rollbackList removeAllObjects];
+        };
+
         for (NSDictionary *f in files) {
             NSString *srcRel = [f[@"src"] isKindOfClass:[NSString class]] ? f[@"src"] : @"";
             NSString *dstPath = [f[@"dst"] isKindOfClass:[NSString class]] ? f[@"dst"] : @"";
             NSString *fsha = [f[@"sha256"] isKindOfClass:[NSString class]] ? f[@"sha256"] : @"";
             NSString *modeStr = [f[@"mode"] isKindOfClass:[NSString class]] ? f[@"mode"] : @"0755";
             if (!srcRel.length || [srcRel containsString:@".."] || !is_allowed_ota_dst(dstPath)) {
+                rollbackStagedFiles();
                 [fm removeItemAtPath:tmpDir error:nil];
                 ensure_rootfs_ro();
                 print_json(@{@"ok": @NO, @"error": [NSString stringWithFormat:@"Disallowed OTA file path in %@", pid]});
@@ -5202,6 +5353,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             }
             NSString *srcFull = [tmpDir stringByAppendingPathComponent:srcRel];
             if (![fm fileExistsAtPath:srcFull]) {
+                rollbackStagedFiles();
                 [fm removeItemAtPath:tmpDir error:nil];
                 ensure_rootfs_ro();
                 print_json(@{@"ok": @NO, @"error": [NSString stringWithFormat:@"Missing file %@ in OTA archive", srcRel]});
@@ -5210,6 +5362,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             if (fsha.length == 64) {
                 NSString *gotSha = sha256_file_hex(srcFull);
                 if (!gotSha || ![gotSha.lowercaseString isEqualToString:fsha.lowercaseString]) {
+                    rollbackStagedFiles();
                     [fm removeItemAtPath:tmpDir error:nil];
                     ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": [NSString stringWithFormat:@"SHA-256 mismatch for %@", dstPath.lastPathComponent]});
@@ -5221,22 +5374,42 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             NSString *tmpDst = [dstPath stringByAppendingString:@".ygnew"];
             [fm removeItemAtPath:tmpDst error:nil];
             if (![fm copyItemAtPath:srcFull toPath:tmpDst error:nil]) {
+                rollbackStagedFiles();
                 [fm removeItemAtPath:tmpDir error:nil];
                 ensure_rootfs_ro();
                 print_json(@{@"ok": @NO, @"error": [NSString stringWithFormat:@"Failed staging %@", dstPath]});
                 return 1;
+            }
+            NSString *bakDst = @"";
+            struct stat dstSt;
+            if (lstat(dstPath.UTF8String, &dstSt) == 0 && S_ISREG(dstSt.st_mode)) {
+                bakDst = [dstPath stringByAppendingString:@".ygbak"];
+                [fm removeItemAtPath:bakDst error:nil];
+                if (![fm copyItemAtPath:dstPath toPath:bakDst error:nil]) {
+                    [fm removeItemAtPath:tmpDst error:nil];
+                    rollbackStagedFiles();
+                    [fm removeItemAtPath:tmpDir error:nil];
+                    ensure_rootfs_ro();
+                    print_json(@{@"ok": @NO, @"error": [NSString stringWithFormat:@"Failed backing up %@", dstPath]});
+                    return 1;
+                }
+                chown(bakDst.UTF8String, dstSt.st_uid, dstSt.st_gid);
+                chmod(bakDst.UTF8String, dstSt.st_mode & 0777);
             }
             mode_t mode = (mode_t)strtoul(modeStr.UTF8String, NULL, 8);
             if (mode == 0) mode = 0755;
             chown(tmpDst.UTF8String, 0, 0);
             chmod(tmpDst.UTF8String, mode);
             if (rename(tmpDst.UTF8String, dstPath.UTF8String) != 0) {
+                if (bakDst.length) unlink(bakDst.UTF8String);
                 [fm removeItemAtPath:tmpDst error:nil];
+                rollbackStagedFiles();
                 [fm removeItemAtPath:tmpDir error:nil];
                 ensure_rootfs_ro();
                 print_json(@{@"ok": @NO, @"error": [NSString stringWithFormat:@"Failed installing %@", dstPath]});
                 return 1;
             }
+            [rollbackList addObject:@{@"dst": dstPath, @"bak": bakDst}];
         }
 
         NSArray<NSString *> *actions = [p[@"actions"] isKindOfClass:[NSArray class]] ? p[@"actions"] : @[];
@@ -5268,6 +5441,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             } else if ([act isEqualToString:@"patch_posterboard_alpha"]) {
                 NSString *pbErr = nil;
                 if (!patch_posterboard_alpha(&pbErr)) {
+                    rollbackStagedFiles();
                     [fm removeItemAtPath:tmpDir error:nil];
                     ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": pbErr ?: @"Failed patching PosterBoard"});
@@ -5276,6 +5450,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             } else if ([act isEqualToString:@"patch_mobile_notes"]) {
                 NSString *notesErr = nil;
                 if (!patch_all_mobile_notes_binaries(&notesErr)) {
+                    rollbackStagedFiles();
                     [fm removeItemAtPath:tmpDir error:nil];
                     ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": notesErr ?: @"Failed patching MobileNotes"});
@@ -5283,15 +5458,21 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 }
             } else if ([act isEqualToString:@"patch_commcenter_bbvoice"]) {
                 NSString *bbErr = nil;
-                if (!patch_commcenter_bbvoice(&bbErr)) {
+                NSDictionary *bbMeta = nil;
+                if (!patch_commcenter_bbvoice(&bbErr, &bbMeta)) {
+                    rollbackStagedFiles();
                     [fm removeItemAtPath:tmpDir error:nil];
                     ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": bbErr ?: @"Failed patching CommCenter"});
                     return 1;
                 }
+                if (bbMeta) {
+                    manifestMeta[pid] = bbMeta;
+                }
             } else if ([act isEqualToString:@"patch_mediaserverd_vpfix"]) {
                 NSString *vpErr = nil;
                 if (!patch_mediaserverd_vpfix(&vpErr)) {
+                    rollbackStagedFiles();
                     [fm removeItemAtPath:tmpDir error:nil];
                     ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": vpErr ?: @"Failed patching mediaserverd"});
@@ -5300,6 +5481,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             } else if ([act isEqualToString:@"patch_virtualaudio_vspd"]) {
                 NSString *vaErr = nil;
                 if (!patch_virtualaudio_vspd_binary(&vaErr)) {
+                    rollbackStagedFiles();
                     [fm removeItemAtPath:tmpDir error:nil];
                     ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": vaErr ?: @"Failed patching VirtualAudio"});
@@ -5308,6 +5490,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             } else if ([act isEqualToString:@"patch_jetsam_stability"]) {
                 NSString *jetErr = nil;
                 if (!patch_jetsam_stability_plists(&jetErr)) {
+                    rollbackStagedFiles();
                     [fm removeItemAtPath:tmpDir error:nil];
                     ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": jetErr ?: @"Failed patching Jetsam plists"});
@@ -5336,6 +5519,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             } else if ([act isEqualToString:@"fix_newterm_login"]) {
                 NSString *ntErr = nil;
                 if (!install_newterm_login_fix(&ntErr)) {
+                    rollbackStagedFiles();
                     [fm removeItemAtPath:tmpDir error:nil];
                     ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": ntErr ?: @"Failed installing NewTerm login fix"});
@@ -5344,6 +5528,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             } else if ([act isEqualToString:@"install_usb_charger_dt"]) {
                 NSString *dtErr = nil;
                 if (!install_usb_charger_dt(&dtErr)) {
+                    rollbackStagedFiles();
                     [fm removeItemAtPath:tmpDir error:nil];
                     ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": dtErr ?: @"Failed updating Preboot DeviceTree for USB/wall charging"});
@@ -5355,6 +5540,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             } else if ([act isEqualToString:@"install_sudo_bridge"]) {
                 NSString *sbErr = nil;
                 if (!install_sudo_bridge(&sbErr)) {
+                    rollbackStagedFiles();
                     [fm removeItemAtPath:tmpDir error:nil];
                     ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": sbErr ?: @"Failed installing sudo bridge"});
@@ -5365,6 +5551,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             } else if ([act isEqualToString:@"patch_a10_tipsd"]) {
                 NSString *tErr = nil;
                 if (!patch_a10_tipsd_binary(&tErr)) {
+                    rollbackStagedFiles();
                     [fm removeItemAtPath:tmpDir error:nil];
                     ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": tErr ?: @"Failed patching tipsd"});
@@ -5373,6 +5560,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             } else if ([act isEqualToString:@"patch_a10_audiomxd"]) {
                 NSString *aErr = nil;
                 if (!patch_a10_audiomxd_binary(&aErr)) {
+                    rollbackStagedFiles();
                     [fm removeItemAtPath:tmpDir error:nil];
                     ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": aErr ?: @"Failed patching audiomxd"});
@@ -5381,6 +5569,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             } else if ([act isEqualToString:@"patch_a10_virtualaudio_bt"]) {
                 NSString *btErr = nil;
                 if (!patch_a10_virtualaudio_bt_binary(&btErr)) {
+                    rollbackStagedFiles();
                     [fm removeItemAtPath:tmpDir error:nil];
                     ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": btErr ?: @"Failed patching VirtualAudio BT"});
@@ -5391,6 +5580,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             } else if ([act isEqualToString:@"patch_a10_thermalmonitord"]) {
                 NSString *tmErr = nil;
                 if (!patch_a10_thermalmonitord_binary(&tmErr)) {
+                    rollbackStagedFiles();
                     [fm removeItemAtPath:tmpDir error:nil];
                     ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": tmErr ?: @"Failed patching thermalmonitord"});
@@ -5401,6 +5591,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             } else if ([act isEqualToString:@"fix_a10_d101_camera"]) {
                 NSString *camErr = nil;
                 if (!patch_a10_d101_camera_plists(&camErr)) {
+                    rollbackStagedFiles();
                     [fm removeItemAtPath:tmpDir error:nil];
                     ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": camErr ?: @"Failed patching D101 camera plists"});
@@ -5435,6 +5626,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 NSString *srcJ = @"/System/Library/LaunchDaemons/com.apple.jetsamproperties.J171.plist";
                 NSData *jData = [NSData dataWithContentsOfFile:srcJ];
                 if (!jData || jData.length < 1024) {
+                    rollbackStagedFiles();
                     [fm removeItemAtPath:tmpDir error:nil];
                     ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": @"Missing source com.apple.jetsamproperties.J171.plist"});
@@ -5443,6 +5635,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 for (NSString *jtag in @[@"D111", @"D101", @"D11", @"D10"]) {
                     NSString *dstJ = [NSString stringWithFormat:@"/System/Library/LaunchDaemons/com.apple.jetsamproperties.%@.plist", jtag];
                     if (!write_data_atomic_fsync(jData, dstJ, 0, 0, 0644)) {
+                        rollbackStagedFiles();
                         [fm removeItemAtPath:tmpDir error:nil];
                         ensure_rootfs_ro();
                         print_json(@{@"ok": @NO, @"error": [NSString stringWithFormat:@"Failed writing %@", dstJ]});
@@ -5452,6 +5645,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             } else if ([act isEqualToString:@"respring"]) {
                 needsRespring = YES;
             } else {
+                rollbackStagedFiles();
                 [fm removeItemAtPath:tmpDir error:nil];
                 ensure_rootfs_ro();
                 print_json(@{
@@ -5464,12 +5658,13 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
         if ([p[@"requires_respring"] boolValue]) needsRespring = YES;
         if ([p[@"requires_reboot"] boolValue]) needsReboot = YES;
 
+        cleanupRollbackBackups();
         [appliedIds addObject:pid];
         manifestUpdates[pid] = pver;
     }
 
     if (manifestUpdates.count > 0) {
-        save_installed_patches_updates(manifestUpdates, toolVer);
+        save_installed_patches_updates(manifestUpdates, manifestMeta, toolVer);
     }
     [fm removeItemAtPath:tmpDir error:nil];
     ensure_rootfs_ro();

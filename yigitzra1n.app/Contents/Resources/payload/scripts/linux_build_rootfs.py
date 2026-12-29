@@ -746,7 +746,7 @@ def main() -> int:
         )
         os.chmod(wf_dst / "WatchFacesWallpaperSupport", 0o755)
 
-    for rel_sub in ("System/Library/ProceduralWallpaper", "System/Library/PrivateFrameworks", "System/Library/Frameworks", "System/Library/Carrier Bundles/iPhone", "System/Library/CountryBundles/iPhone"):
+    for rel_sub in ("System/Library/ProceduralWallpaper", "System/Library/PrivateFrameworks", "System/Library/Frameworks"):
         src_d = mnt_ip8 / rel_sub
         if src_d.is_dir():
             merge_tree(
@@ -757,6 +757,28 @@ def main() -> int:
                 overwrite=False,
                 symlink_paths=r16_symlinks,
             )
+
+    print(f"  [*] Staging {ip8_label} Carrier Bundles and CountryBundles deterministically...")
+    for cb_rel in ("System/Library/Carrier Bundles/iPhone", "System/Library/CountryBundles/iPhone"):
+        src_cb = mnt_ip8 / cb_rel
+        dst_cb = stage_r16 / cb_rel
+        if src_cb.is_symlink() or not src_cb.is_dir():
+            raise RuntimeError(f"Missing required donor directory: {src_cb}")
+        if dst_cb.is_symlink():
+            dst_cb.unlink()
+        elif dst_cb.exists():
+            shutil.rmtree(dst_cb)
+        dst_cb.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src_cb, dst_cb, symlinks=True)
+    subprocess.run(
+        [
+            args.venv_py,
+            str(root_dir / "scripts/validate_carrier_bundles.py"),
+            "--donor-root", str(mnt_ip8),
+            "--target-root", str(stage_r16),
+        ],
+        check=True,
+    )
 
     # Re-ensure WatchFacesWallpaperSupport._CodeSignature wasn't re-copied from iPhone 8 PrivateFrameworks merge above
     shutil.rmtree(stage_r16 / "System/Library/PrivateFrameworks/WatchFacesWallpaperSupport.framework/_CodeSignature", ignore_errors=True)
@@ -796,11 +818,6 @@ def main() -> int:
         print(f"  [+] Pruned {pruned_lt} unmodified iPad .loctable file(s) from overlay (preserving stock APFS inodes).")
 
     print(f"  [*] Upgrading {model_a}/{model_b} PosterKit jetsam limits (preserving clean iOS 16.7.16 Carrier Bundle signatures)...")
-    cb_cn_iphone = stage_r16 / "System/Library/CountryBundles/iPhone"
-    if not cb_cn_iphone.exists() and not cb_cn_iphone.is_symlink() and "System/Library/CountryBundles/iPhone" not in r16_all_paths:
-        if "System/Library/CountryBundles/iPad" in r16_dirs or (stage_r16 / "System/Library/CountryBundles/iPad").is_dir():
-            cb_cn_iphone.parent.mkdir(parents=True, exist_ok=True)
-            os.symlink("iPad", cb_cn_iphone)
 
     d20_p = mnt_ip8 / f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{jetsam_donor_base}.plist"
     if not d20_p.is_file():
@@ -925,26 +942,24 @@ def main() -> int:
         ("System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd", "corespeechd.orig", "/usr/lib/libn71m_sirifix.dylib", "com.apple.corespeechd", False),
         ("System/Library/PrivateFrameworks/PhotosUIPrivate.framework/PlugIns/PhotosPosterProvider.appex/PhotosPosterProvider", "PhotosPosterProvider.orig", "/usr/lib/libn71m_photosposterfix.dylib", "com.apple.PhotosUIPrivate.PhotosPosterProvider", True),
         ("Applications/PosterBoard.app/PosterBoard", "PosterBoard.orig", "/usr/lib/libn71m_posterfix.dylib", "com.apple.PosterBoard", True),
-        ("System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter", "CommCenter.orig", "/usr/lib/libn71m_bbvoice.dylib", "com.apple.commcenter", True),
+        ("System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter", "CommCenter.orig", "/usr/lib/libn71m_bbvoice.dylib", "com.apple.coretelephony", True),
         ("usr/sbin/mediaserverd", "mediaserverd.orig", "/usr/lib/libn71m_vpfix.dylib", "com.apple.mediaserverd", True),
     ]
     if (stage_r16 / "usr/lib/libyigitzra1n_sb.dylib").is_file():
         patch_targets.append(("System/Library/CoreServices/SpringBoard.app/SpringBoard", "SpringBoard.orig", "/usr/lib/libyigitzra1n_sb.dylib", "com.apple.springboard", True))
 
-    patch_manifest_out = stage_r16 / "usr/local/share/yigitzra1n/patches.json"
-    patch_manifest_out.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        [args.venv_py, str(root_dir / "scripts/patch_pmu.py"), "--root-dir", str(root_dir), "--write-initial-manifest", str(patch_manifest_out)],
-        check=True,
-    )
-    os.chmod(patch_manifest_out, 0o644)
-
     for target_rel, bkp, dylib, bid, weak in patch_targets:
+        req_ent = bid == "com.apple.coretelephony"
         tpath = stage_r16 / target_rel
         if not tpath.is_file():
+            if req_ent:
+                raise RuntimeError(f"Required binary missing from staged RootFS: {tpath}")
             continue
-        shutil.copy2(tpath, stage_r16 / "usr/local/share/backups" / bkp)
+        orig_bkp = stage_r16 / "usr/local/share/backups" / bkp
+        shutil.copy2(tpath, orig_bkp)
         ent_bytes = extract_entitlements_ldid(ldid_bin, tpath)
+        if req_ent and (not ent_bytes or b"<plist" not in ent_bytes):
+            raise RuntimeError(f"Failed extracting required XML entitlements from {tpath}")
         pat_p = work / f"{bkp}.patched"
         inj_cmd = [args.venv_py, str(root_dir / "scripts/inject_dylib.py")]
         if weak:
@@ -956,8 +971,27 @@ def main() -> int:
             ent_p.write_bytes(ent_bytes)
         sign_with_ldid(ldid_bin, pat_p, bid, ent_p if ent_bytes else None)
         ent_p.unlink(missing_ok=True)
+        ver_cmd = [
+            args.venv_py,
+            str(root_dir / "scripts/verify_macho_sig.py"),
+            "--orig", str(orig_bkp),
+            "--signed", str(pat_p),
+            "--expect-id", bid,
+            "--require-adhoc",
+        ]
+        if req_ent:
+            ver_cmd.append("--require-ent")
+        subprocess.run(ver_cmd, check=True)
         shutil.move(str(pat_p), str(tpath))
         os.chmod(tpath, 0o755)
+
+    patch_manifest_out = stage_r16 / "usr/local/share/yigitzra1n/patches.json"
+    patch_manifest_out.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [args.venv_py, str(root_dir / "scripts/patch_pmu.py"), "--root-dir", str(root_dir), "--write-initial-manifest", str(patch_manifest_out)],
+        check=True,
+    )
+    os.chmod(patch_manifest_out, 0o644)
 
     bb_path = stage_r16 / "usr/libexec/backboardd"
     if bb_path.is_file():
@@ -1233,8 +1267,64 @@ def main() -> int:
     if perm_fixed:
         print(f"  [+] Normalized permissions on {perm_fixed} staged file(s)/dir(s).")
 
+    print("  [*] Replacing Carrier Bundles / CountryBundles paths in APFS before commit...")
+    expected_apfs_trees: dict[str, tuple[set[str], set[str], dict[str, str]]] = {}
+    for cb_rel in ("System/Library/Carrier Bundles/iPhone", "System/Library/CountryBundles/iPhone"):
+        cb_root = stage_r16 / cb_rel
+        exp_dirs: set[str] = set()
+        exp_regs: set[str] = set()
+        exp_links: dict[str, str] = {}
+        for c_dir, dnames, fnames in os.walk(cb_root, followlinks=False):
+            c_p = Path(c_dir)
+            kept_d: list[str] = []
+            for d in dnames:
+                dp = c_p / d
+                rel = dp.relative_to(stage_r16).as_posix()
+                if dp.is_symlink():
+                    exp_links[rel] = os.readlink(dp)
+                else:
+                    exp_dirs.add(rel)
+                    kept_d.append(d)
+            dnames[:] = kept_d
+            for fn in fnames:
+                fp = c_p / fn
+                rel = fp.relative_to(stage_r16).as_posix()
+                if fp.is_symlink():
+                    exp_links[rel] = os.readlink(fp)
+                elif fp.is_file():
+                    exp_regs.add(rel)
+        expected_apfs_trees[cb_rel] = (exp_dirs, exp_regs, exp_links)
+        if cb_rel in r16_all_paths:
+            r16_img.run("rm", "-r", f"/{cb_rel}", check=True, capture=True)
+
     print("  [*] Writing merged overlay into APFS container (LZFSE compressed + sparse, UID/GID 0:0)...")
     r16_img.run("addall", "-c", "lzfse", "-s", "-O", "0:0", str(stage_r16), "/", check=True)
+    r16_img._nodes_by_path = None
+    r16_img._dir_paths = None
+    post_nodes = r16_img.load_inventory(work / "post_commit_inv.json")
+    for cb_rel, (exp_dirs, exp_regs, exp_links) in expected_apfs_trees.items():
+        root_info = post_nodes.get(cb_rel)
+        if not root_info or not root_info["is_dir"] or root_info["is_link"]:
+            raise RuntimeError(f"Committed APFS missing real directory: /{cb_rel}")
+        prefix = cb_rel + "/"
+        got_dirs = {rp for rp, info in post_nodes.items() if rp.startswith(prefix) and info["is_dir"]}
+        got_regs = {rp for rp, info in post_nodes.items() if rp.startswith(prefix) and info["is_reg"]}
+        got_links = {rp: info["symlink"] for rp, info in post_nodes.items() if rp.startswith(prefix) and info["is_link"]}
+        if got_dirs != exp_dirs:
+            raise RuntimeError(
+                f"Committed APFS directory mismatch in /{cb_rel}: "
+                f"missing={len(exp_dirs - got_dirs)} extra={len(got_dirs - exp_dirs)}"
+            )
+        if got_regs != exp_regs:
+            raise RuntimeError(
+                f"Committed APFS regular-file mismatch in /{cb_rel}: "
+                f"missing={len(exp_regs - got_regs)} extra={len(got_regs - exp_regs)}"
+            )
+        if got_links != exp_links:
+            raise RuntimeError(
+                f"Committed APFS symlink mismatch in /{cb_rel}: "
+                f"missing={len(set(exp_links) - set(got_links))} extra={len(set(got_links) - set(exp_links))}"
+            )
     shutil.rmtree(stage_r16, ignore_errors=True)
 
     # Create symlinks directly inside APFS

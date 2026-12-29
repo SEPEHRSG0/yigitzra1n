@@ -75,11 +75,41 @@ def version_string(value: int) -> str:
 
 
 def parse_macho64(data: bytes) -> dict[str, Any]:
+    """Parse a thin Mach-O or select the ARM64 slice from a FAT container."""
+    fat_architectures: list[dict[str, Any]] = []
+    fat_magic = data[:4] if len(data) >= 4 else b""
+    if fat_magic in (bytes.fromhex("cafebabe"), bytes.fromhex("bebafeca")):
+        endian = ">" if fat_magic == bytes.fromhex("cafebabe") else "<"
+        if len(data) < 8:
+            raise ValueError("Fat Mach-O payload is shorter than its header")
+        count = struct.unpack_from(endian + "I", data, 4)[0]
+        table_end = 8 + count * 20
+        if count == 0 or table_end > len(data):
+            raise ValueError(f"Invalid Fat Mach-O architecture table: count={count}")
+        for index in range(count):
+            entry = 8 + index * 20
+            cpu, subtype, slice_offset, slice_size, align = struct.unpack_from(endian + "iiIII", data, entry)
+            if slice_offset < table_end or slice_size < 32 or slice_offset + slice_size > len(data):
+                raise ValueError(f"Invalid Fat Mach-O slice #{index}")
+            fat_architectures.append({
+                "index": index, "cputype": cpu,
+                "cputype_hex": f"0x{cpu & 0xffffffff:08x}",
+                "cpusubtype": subtype, "offset": slice_offset,
+                "size": slice_size, "align": align, "is_arm64": cpu == CPU_TYPE_ARM64,
+            })
+        arm64_slices = [item for item in fat_architectures if item["is_arm64"]]
+        if not arm64_slices:
+            raise ValueError("Fat Mach-O contains no ARM64 slice")
+        selected = arm64_slices[0]
+        data = data[selected["offset"]:selected["offset"] + selected["size"]]
+    elif fat_magic in (bytes.fromhex("cafebabf"), bytes.fromhex("bfbafeca")):
+        raise ValueError("FAT_MAGIC_64 detected; 64-bit FAT architecture table support is not yet implemented")
+
     if len(data) < 32:
         raise ValueError(f"Kernel payload too short for Mach-O 64 header: {len(data)} bytes")
     magic = struct.unpack_from("<I", data, 0)[0]
     if magic != MH_MAGIC_64:
-        raise ValueError(f"Expected Mach-O 64 magic 0xfeedfacf, got 0x{magic:08x}")
+        raise ValueError(f"Expected Mach-O 64 magic 0xfeedfacf in ARM64 slice, got 0x{magic:08x}")
 
     magic, cputype, cpusubtype, filetype, ncmds, sizeofcmds, flags, reserved = (
         struct.unpack_from("<IiiIIIII", data, 0)
@@ -224,6 +254,7 @@ def inspect_ipsw(path: Path, board: str, chip_id: int, board_id: int) -> dict[st
         "kpp_extra_size_bytes": len(extra) if extra else 0,
         "kpp_extra_sha256": hashlib.sha256(extra).hexdigest() if extra else None,
         "decompressed_kernel_sha256": hashlib.sha256(payload).hexdigest(),
+        "fat_architectures": fat_architectures,
         "macho": parse_macho64(payload),
     }
 

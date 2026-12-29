@@ -78,3 +78,25 @@ boot test have been completed.
 - `python3 -m unittest discover -s tests -v` — 5 tests passed.
 - The tests use synthetic BuildManifest fixtures. No production iOS 18 IPSW was available for a real firmware-manifest audit.
 - No kernel, SEP, baseband, DeviceTree, installer image, or boot bundle was built for N71. No phone was flashed or boot-tested.
+
+
+## Read-only A9 baseline / iOS 18 donor component inventory
+
+To inventory selected boot and firmware components from the stock iPhone 6s
+baseline and iPad 7th-generation iOS 18 donor IPSW without extracting or
+modifying them:
+
+\`\`\`bash
+python3 tools/a9_ios18_firmware_inventory.py \\
+  --baseline /path/to/iPhone_4.7_15.8.8_19H422_Restore.ipsw \\
+  --donor /path/to/iPad_10.2_18.7.12_22H390_Restore.ipsw \\
+  --json-out a9-ios18-component-inventory.json
+\`\`\`
+
+Defaults select N71AP (CPID 0x8000 / BDID 0x04) from the baseline and J171AP
+(CPID 0x8010 / BDID 0x1c) from the donor. The report records component paths,
+sizes, and SHA-256 digests for KernelCache, DeviceTree, SEP, LLB, iBSS, iBEC,
+BasebandFirmware, and RestoreRamDisk where present. It is an inventory only:
+matching hashes or the presence of files does not establish cross-device
+compatibility or bootability. No files are extracted to disk and no device
+commands are issued.

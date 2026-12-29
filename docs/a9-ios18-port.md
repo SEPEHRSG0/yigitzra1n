@@ -63,9 +63,11 @@ python3 -m unittest discover -s tests -v
 Exit codes: `0` means the manifest gate passed; `3` means there is no complete
 native N71 identity; `2` means the IPSW or manifest could not be read.
 
-This is deliberately read-only and is not an installer. A donor IPSW lacking an
-N71 identity may still be useful for research, but this check does not establish
-that donor kernel/SEP/baseband components can be ported to A9. Do not expose an
+This is deliberately read-only and is not an installer. The iPhone 6s iOS 15.8.8
+baseline manifest should contain N71AP (CPID 0x8000 / BDID 0x04) and N71mAP
+(CPID 0x8003 / BDID 0x04) identities. Those entries establish the stock A9
+firmware baseline only; they do not establish that iOS 18 donor kernel/SEP/baseband
+components can be ported to A9. Do not expose an
 N71 iOS 18 install target until the A9-specific components and a real-device
 boot test have been completed.
 

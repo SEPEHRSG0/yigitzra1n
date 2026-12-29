@@ -31,6 +31,17 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(result["native_restore_identity_ready"])
         self.assertEqual(result["identity_with_required_components_count"], 1)
 
+    def test_lowercase_device_class_matches_n71_board(self):
+        manifest = {
+            "ProductVersion": "15.8.8",
+            "ProductBuildVersion": "19H422",
+            "BuildIdentities": [identity("n71ap", None, 0x8000, 0x04)],
+        }
+        result = audit_manifest(manifest)
+        self.assertEqual(result["board_identity_count"], 1)
+        self.assertEqual(result["exact_hardware_identity_count"], 1)
+        self.assertTrue(result["native_restore_identity_ready"])
+
     def test_a10_donor_is_not_mistaken_for_n71(self):
         manifest = {
             "ProductVersion": "18.7.12",

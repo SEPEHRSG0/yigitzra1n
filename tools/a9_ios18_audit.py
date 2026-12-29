@@ -79,7 +79,10 @@ def audit_manifest(
         for item in identities
         if isinstance(item, dict)
     ]
-    board_candidates = [x for x in summaries if x["device_class"] == target_board]
+    board_candidates = [
+        x for x in summaries
+        if str(x["device_class"] or "").casefold() == target_board.casefold()
+    ]
     exact_candidates = [
         x for x in board_candidates
         if x["chip_id"] == chip_id and x["board_id"] == board_id

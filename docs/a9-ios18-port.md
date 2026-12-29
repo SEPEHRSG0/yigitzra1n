@@ -44,3 +44,27 @@ No `n71_ios18` entry is added to `config/targets.json` until the A9-specific bui
 ## Current outcome
 
 This commit records the port boundary and prevents an A10-only pipeline from being exposed as an A9 feature. It is not a working iOS 18 installer, and no physical-device boot test has been performed.
+
+
+## Read-only A9 / iOS 18 firmware preflight
+
+The experimental branch includes `tools/a9_ios18_audit.py`. It reads a local IPSW's
+`BuildManifest.plist` and checks for an exact N71AP / iPhone8,1 identity, CPID
+`0x8000`, BDID `0x04`, and the presence of KernelCache, DeviceTree, and SEP
+component entries.
+
+Run it on Linux:
+
+```bash
+python3 tools/a9_ios18_audit.py /path/to/firmware.ipsw
+python3 -m unittest discover -s tests -v
+```
+
+Exit codes: `0` means the manifest gate passed; `3` means there is no complete
+native N71 identity; `2` means the IPSW or manifest could not be read.
+
+This is deliberately read-only and is not an installer. A donor IPSW lacking an
+N71 identity may still be useful for research, but this check does not establish
+that donor kernel/SEP/baseband components can be ported to A9. Do not expose an
+N71 iOS 18 install target until the A9-specific components and a real-device
+boot test have been completed.

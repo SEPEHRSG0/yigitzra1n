@@ -80,8 +80,14 @@ class TestVersionAndParity(unittest.TestCase):
         self.assertRegex(readme, r"# yigitzra1n v\d+\.\d+\.\d+")
         if os.environ.get("YIGITZRA1N_RELEASE_CHECK") == "1":
             self.assertIn(f"# yigitzra1n v{ver}", readme)
-            self.assertIn(f"## What's new in v{ver}", readme)
-            self.assertIn(f"## v{ver} ile neler yeni?", readme)
+            self.assertTrue(
+                f"## What's new in v{ver}" in readme or f"### v{ver}" in readme,
+                f"Missing English release notes heading for v{ver}",
+            )
+            self.assertTrue(
+                f"## v{ver} ile neler yeni?" in readme or readme.count(f"### v{ver}") >= 2,
+                f"Missing Turkish release notes heading for v{ver}",
+            )
 
     def test_macos_app_plist_matches_version(self):
         ver = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
@@ -242,7 +248,10 @@ class TestSecurityDefaults(unittest.TestCase):
 
     def test_auto_update_enabled_and_no_downgrade(self):
         su = load_module("test_self_update", "scripts/self_update.py")
-        self.assertGreater(su._parse_semver_tuple("6.0.0"), su._parse_semver_tuple("5.4.14"))
+        self.assertGreater(su._parse_semver_tuple("6.0.1"), su._parse_semver_tuple("6.0.0"))
+        self.assertTrue(callable(getattr(su, "get_remote_version", None)))
+        su_src = (ROOT / "scripts/self_update.py").read_text(encoding="utf-8")
+        self.assertNotIn("fetch_remote_version", su_src)
         sh = (ROOT / "yigitzra1n.sh").read_text(encoding="utf-8")
         self.assertIn("NO_UPDATE=0", sh)
         self.assertIn("YIGITZRA1N_NO_UPDATE", sh)

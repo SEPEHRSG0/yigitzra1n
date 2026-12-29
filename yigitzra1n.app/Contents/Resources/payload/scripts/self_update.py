@@ -604,7 +604,7 @@ def main() -> int:
     if not args.force:
         vf = root / "VERSION"
         local_ver = vf.read_text(encoding="utf-8", errors="ignore").strip() if vf.is_file() else ""
-        remote_ver = fetch_remote_version(version_url, timeout)
+        remote_ver = get_remote_version(version_url, timeout)
         lt, rt = _parse_semver_tuple(local_ver), _parse_semver_tuple(remote_ver or "")
         if lt and rt and lt > rt:
             if explicit or check_only:

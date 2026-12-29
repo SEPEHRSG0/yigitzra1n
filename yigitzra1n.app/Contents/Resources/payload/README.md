@@ -1,10 +1,10 @@
-# yigitzra1n v6.0.0
+# yigitzra1n v6.0.1
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, and iOS 18.7.12 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
 > **Website, Install Guide & Forum:** [yigitzra1n.com](https://yigitzra1n.com) — for step-by-step guidance, community forum, and more about the project.
 >
-> [English](#whats-new-in-v600) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v60) · [Türkçe](#türkçe)
 
 <img src="docs/devices.jpg" alt="iPhone 6s running iOS 16.7.16 and iPhone 7 Plus running iOS 18.7.12 with yigitzra1n" width="480" />
 
@@ -16,13 +16,17 @@ Hi, I'm Yiğit Ocak. I built yigitzra1n to install and tethered-boot newer iOS r
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
-## What's new in v6.0.0
+## What's new in v6.0
 
-- **iPhone 6s Plus support (`n66_ios16` · TSMC `N66mAP` & Samsung `N66AP`, iOS 16.7.16):** Added direct support for both TSMC and Samsung iPhone 6s Plus boards — including kernelcache, SN2400 USB wall-charger DeviceTree, 5.5" display/audio/camera/baseband tuning, RootFS, and tethered boot on macOS and Linux.
-- **Experimental Qualcomm iPhone 7 (`d10_ios18` · `D10AP` · `iPhone9,1`) & iPhone 7 Plus (`d11_ios18` · `D11AP` · `iPhone9,2`) support (iOS 18.7.12):** Built a clean-room live-IPSW dynamic baseband kext relinker (`relink_qc_baseband_a10.py`, no precomputed JSON) along with Qualcomm cellular, sensor, camera, and `Mav16 -> Mav17` overlay integration. Marked **Experimental** because I have not yet tested it on physical Qualcomm hardware.
-- **Redesigned Desktop App & dedicated background USB monitor (`yigitzra1n.app` / `yigitzra1n-gui`):** Rebuilt the Main screen with borderless circular action icons, borderless pill buttons, top-bar utility actions (`Doctor`, `Install App`, `SSH RamDisk`, `Update`, `Uninstall`), and partial Support ID preview (first 5 characters visible by default with eye toggle). Moved USB mode detection (Normal / Recovery / DFU / PongoOS) into a dedicated background thread using passive OS USB bus scanning (`ioreg` on macOS, `/sys/bus/usb` on Linux) so the UI stays responsive and never steals USB interfaces during DFU, install, or boot; fixed Manual DFU timer sync bugs.
-- **SSH & Security hardening + in-app Root Password & Wi-Fi SSH controls:** Fresh installs now bind `sshd` to `127.0.0.1` / `::1` (USB tunnel only) by default. Added **SSH & Security** inside `yigitzra1n.app` to toggle Wi-Fi SSH and change the device root password (SHA-512 `$6$`) without affecting existing setups.
-- **Reliability & bug fixes:** Added automatic `libn71m_posterfix.dylib` resolution during `yigitzra1n patch`, automatic stale A10 LLB recovery via fresh TSS signing, automatic A10 image build fallback on `boot`, `/tmp` mount handling in `fetch_deps.py` to avoid macOS `hdiutil` permission failures under `Application Support`, and expanded `OTA_APPLY` caller allowlists for smooth in-app updates.
+- **iPhone 6s Plus support (iOS 16.7.16):** Full support for both TSMC (`N66mAP`) and Samsung (`N66AP`) models on macOS and Linux.
+- **Qualcomm iPhone 7 & 7 Plus *(Experimental)*:** Added iOS 18.7.12 support for `iPhone9,1` / `iPhone9,2` (untested on physical hardware).
+- **Desktop App redesign & USB fix:** Cleaner UI, faster background USB/DFU detection that doesn't conflict with `irecovery`, and fixed Manual DFU timing.
+- **SSH & Security:** Fresh installs keep `sshd` on USB localhost by default; added Wi-Fi SSH toggle and root password settings inside `yigitzra1n.app`.
+- **Stability fixes:** Auto-recovery for stale A10 LLB bundles, PosterBoard dylib check on `patch`, and macOS `fetch_deps` mount fix.
+
+### v6.0.1
+
+- Fixed a `NameError` in `scripts/self_update.py` that broke automatic updates on `v6.0.0`. (If you're on `v6.0.0`, download `yigitzra1n-v6.0.1.zip` or run `yigitzra1n update --force` once.)
 
 ## Supported devices
 
@@ -63,7 +67,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v6.0.0.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v6.0.1.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -264,13 +268,17 @@ Selamlar, ben Yiğit Ocak. Apple'ın iOS 15'ten sonra desteğini kestiği cihazl
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
-## v6.0.0 ile neler yeni?
+## v6.0 ile neler yeni?
 
-- **iPhone 6s Plus desteği (`n66_ios16` · TSMC `N66mAP` ve Samsung `N66AP`, iOS 16.7.16):** Hem TSMC hem Samsung iPhone 6s Plus anakartları için doğrudan destek ekledim — kernelcache, SN2400 USB duvar adaptörü şarj DeviceTree yaması, 5.5" ekran/ses/kamera/baseband uyarlamaları, RootFS ve macOS/Linux tethered boot dahil.
-- **Deneysel Qualcomm iPhone 7 (`d10_ios18` · `D10AP` · `iPhone9,1`) ve iPhone 7 Plus (`d11_ios18` · `D11AP` · `iPhone9,2`) desteği (iOS 18.7.12):** Canlı Apple IPSW dosyalarından önceden hesaplanmış JSON kullanmadan dinamik olarak çalışan yeni baseband kext bağlayıcısını (`relink_qc_baseband_a10.py`) ile Qualcomm hücresel, sensör, kamera ve `Mav16 -> Mav17` overlay desteğini yazdım. Fiziksel Qualcomm cihazda henüz test etmediğim için **Deneysel** olarak işaretli.
-- **Yenilenmiş masaüstü arayüzü ve ayrı arka plan USB izleme thread'i (`yigitzra1n.app` / `yigitzra1n-gui`):** Ana ekranı çerçevesiz yuvarlak işlem simgeleri, çerçevesiz kapsül butonlar, üst alana taşınmış araç butonları (`Doctor`, `Install App`, `SSH RamDisk`, `Update`, `Uninstall`) ve ilk 5 karakteri görünür Destek ID maskesiyle yeniledim. Cihaz modu algılamasını (Normal / Recovery / DFU / PongoOS) pasif işletim sistemi USB taraması (`ioreg` / `/sys/bus/usb`) kullanan ayrı bir arka plan thread'ine taşıdım; böylece arayüz hiç takılmıyor ve DFU/kurulum/boot sırasında USB arayüzünü `irecovery` / `gaster` elinden çalmıyor. Manual DFU sayaç senkronizasyon hatalarını da düzelttim.
-- **SSH & Güvenlik sertleştirmesi ve uygulama içi Root Parolası / Wi-Fi SSH yönetimi:** Yeni kurulumlarda `sshd` varsayılan olarak yalnızca `127.0.0.1` / `::1` (USB tüneli) üzerinden dinliyor. Mevcut kullanıcıların düzenini bozmadan `yigitzra1n.app` içine Wi-Fi SSH açma/kapama ve SHA-512 (`$6$`) root parolası değiştirme menüsü (**SSH & Security**) ekledim.
-- **Kararlılık ve hata düzeltmeleri:** `yigitzra1n patch` sırasında eksik `libn71m_posterfix.dylib` otomatik çözümlemesi, eskiyen A10 LLB paketlerini taze TSS imzasıyla otomatik yenileme, `boot` sırasında eksik A10 imajlarını otomatik derleme, `fetch_deps.py` içinde macOS `Application Support` `hdiutil` izin hatasını önleyen `/tmp` bağlama düzeltmesi ve sorunsuz uygulama içi OTA için genişletilmiş `OTA_APPLY` izin listesi eklendi.
+- **iPhone 6s Plus desteği (iOS 16.7.16):** Hem TSMC (`N66mAP`) hem Samsung (`N66AP`) modelleri için macOS ve Linux desteği.
+- **Qualcomm iPhone 7 & 7 Plus *(Deneysel)*:** `iPhone9,1` / `iPhone9,2` için iOS 18.7.12 desteği eklendi (fiziksel cihazda henüz test edilmedi).
+- **Yeni masaüstü arayüzü ve USB düzeltmesi:** Daha sade arayüz, arka planda `irecovery` ile çakışmayan hızlı USB/DFU algılama ve Manual DFU zamanlama düzeltmesi.
+- **SSH ve Güvenlik:** Yeni kurulumlarda `sshd` varsayılan olarak USB üzerinden çalışır; `yigitzra1n.app` içine Wi-Fi SSH ve root parolası ayarları eklendi.
+- **Kararlılık düzeltmeleri:** Eskiyen A10 LLB için otomatik yenileme, `patch` sırasında PosterBoard dylib kontrolü ve macOS `fetch_deps` mount düzeltmesi.
+
+### v6.0.1
+
+- `v6.0.0`'da otomatik güncellemeyi bozan `scripts/self_update.py` içindeki `NameError` hatası düzeltildi. (`v6.0.0` kullanıyorsan bir kerelik `yigitzra1n-v6.0.1.zip` indir veya `yigitzra1n update --force` çalıştır.)
 
 ## Desteklenen cihazlar
 
@@ -311,7 +319,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.0.0.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.0.1.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash
